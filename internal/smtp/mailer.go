@@ -37,7 +37,8 @@ type InvitationData struct {
 
 	// Shown in the HTML part
 	RecipientName      string // guest's display name, for the greeting
-	DayOfMonth         string // "18": the start day in the event's zone, for the date circle
+	DayOfMonth         string // "18": the start day in the event's zone, for the calendar leaf
+	MonthShort         string // "NOV": uppercase 3-letter month for the calendar leaf header
 	IsUpdate           bool   // REQUEST that changes an earlier invitation
 	MeetingURL         string // video meeting link, shown as "Join meeting"
 	GoogleCalendarURL  string // "Add to calendar" links (REQUEST only)
@@ -170,24 +171,45 @@ func generatePlainTextBody(d *InvitationData) string {
 	return sb.String()
 }
 
-// Email HTML: tables and inline styles only, so Gmail and Outlook render it the same way.
+// Email HTML: tables and inline styles only, so Gmail, Outlook, Apple Mail and Airsend Webmail render cleanly.
 const (
-	mailFont       = "-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif"
-	mailBlue       = "#2F8CF0"
-	mailInk        = "#1A1F36"
-	mailMuted      = "#7A8199"
-	mailPillStyle  = "display:inline-block;margin:0 8px 10px 0;padding:10px 18px;border:2px solid #E3E5EB;border-radius:14px;background:#ffffff;color:#1F2937;font-size:16px;font-weight:700;line-height:20px;text-decoration:none;white-space:nowrap"
-	mailIconStyle  = "width:20px;height:20px;border:0;vertical-align:-4px;margin-right:10px"
-	mailDotPattern = "<span style=\"display:inline-block;width:10px;height:10px;border-radius:5px;background:%s;margin-right:8px\"></span>"
+	mailFont     = "-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif"
+	mailBlue     = "#2563EB"
+	mailInk      = "#0F172A"
+	mailMuted    = "#64748B"
+	mailSubtle   = "#475569"
+	mailCalPill  = "display:inline-block;margin:0 8px 8px 0;padding:7px 12px;border:1px solid #CBD5E1;border-radius:8px;background:#FFFFFF;color:#1E293B;font-size:12px;font-weight:600;line-height:18px;text-decoration:none;white-space:nowrap"
+	mailBadgeCss = "display:inline-block;width:16px;height:16px;border-radius:4px;background:%s;color:#FFFFFF;font-size:10px;font-weight:700;line-height:16px;text-align:center;margin-right:7px;vertical-align:middle"
 )
 
-// mailPill is an outlined, rounded button: an optional icon (or colored dot) and a label.
-func mailPill(href, label, lead string) string {
-	return fmt.Sprintf("<a href=\"%s\" target=\"_blank\" style=\"%s\">%s%s</a>", escapeHTML(href), mailPillStyle, lead, escapeHTML(label))
+func mailCalendarBadge(bg, text string) string {
+	return fmt.Sprintf("<span style=\"%s\">%s</span>", fmt.Sprintf(mailBadgeCss, bg), escapeHTML(text))
 }
 
-func mailIcon(name, alt string) string {
-	return fmt.Sprintf("<img src=\"%s%s.png\" width=\"20\" height=\"20\" alt=\"%s\" style=\"%s\">", EmailIconBaseURL, name, alt, mailIconStyle)
+func mailCalPillLink(href, label, badgeBg, badgeText string) string {
+	return fmt.Sprintf(
+		"<a href=\"%s\" target=\"_blank\" rel=\"noopener noreferrer\" style=\"%s\">%s<span style=\"vertical-align:middle\">%s</span></a>",
+		escapeHTML(href), mailCalPill, mailCalendarBadge(badgeBg, badgeText), escapeHTML(label),
+	)
+}
+
+func mailRsvpButton(href, label, bg, fg, border string) string {
+	style := fmt.Sprintf(
+		"display:inline-block;margin:0 8px 8px 0;padding:8px 18px;border:1px solid %s;border-radius:9999px;background:%s;color:%s;font-size:13px;font-weight:600;line-height:18px;text-decoration:none;white-space:nowrap",
+		border, bg, fg,
+	)
+	return fmt.Sprintf("<a href=\"%s\" target=\"_blank\" rel=\"noopener noreferrer\" style=\"%s\">%s</a>", escapeHTML(href), style, escapeHTML(label))
+}
+
+func mailLocationDisplay(location, meetingURL string) string {
+	cleaned := location
+	if meetingURL != "" {
+		cleaned = strings.ReplaceAll(cleaned, meetingURL, "")
+		cleaned = strings.TrimSpace(cleaned)
+		cleaned = strings.Trim(cleaned, "·|,;- ")
+		cleaned = strings.TrimSpace(cleaned)
+	}
+	return cleaned
 }
 
 // mailGreetingName: the guest's first name, else the part of the address before "@".
@@ -201,90 +223,157 @@ func mailGreetingName(name, email string) string {
 
 func generateHTMLBody(d *InvitationData) string {
 	cancelled := d.Method == "CANCEL"
+	isReply := d.Method == "REPLY"
 	who := mailGreetingName(d.RecipientName, d.RecipientEmail)
-	greeting, accent := fmt.Sprintf("Hello %s! You're invited, add this event to your calendar", who), mailBlue
+
+	eyebrow, eyebrowBg, eyebrowFg := "Invitation", "#DBEAFE", "#1D4ED8"
+	subtitle := "You are invited to this event."
+	if who != "" {
+		subtitle = fmt.Sprintf("Hi %s, you are invited to this event.", who)
+	}
+	leafTopBg := mailBlue
+
 	switch {
 	case cancelled:
-		greeting, accent = fmt.Sprintf("Hello %s! This event has been cancelled", who), "#E5484D"
-	case d.Method == "REPLY":
-		greeting = "A guest replied to your invitation"
+		eyebrow, eyebrowBg, eyebrowFg = "Cancelled", "#FEE2E2", "#B91C1C"
+		leafTopBg = "#DC2626"
+		if who != "" {
+			subtitle = fmt.Sprintf("Hi %s, this event has been cancelled.", who)
+		} else {
+			subtitle = "This event has been cancelled."
+		}
+	case isReply:
+		eyebrow, eyebrowBg, eyebrowFg = "Guest Reply", "#D1FAE5", "#047857"
+		leafTopBg = "#059669"
+		subtitle = "A guest replied to your invitation."
 	case d.IsUpdate:
-		greeting = fmt.Sprintf("Hello %s! This event has been updated", who)
+		eyebrow, eyebrowBg, eyebrowFg = "Updated Invitation", "#E0E7FF", "#4338CA"
+		leafTopBg = "#4F46E5"
+		if who != "" {
+			subtitle = fmt.Sprintf("Hi %s, this event has been updated.", who)
+		} else {
+			subtitle = "This event has been updated."
+		}
 	}
 
 	var sb strings.Builder
 	sb.WriteString("<!DOCTYPE html><html><head><meta charset=\"UTF-8\"><meta name=\"viewport\" content=\"width=device-width,initial-scale=1\"></head>")
-	sb.WriteString(fmt.Sprintf("<body style=\"margin:0;padding:0;background:#ffffff;font-family:%s;color:%s\">", mailFont, mailInk))
-	sb.WriteString("<table role=\"presentation\" width=\"100%\" cellpadding=\"0\" cellspacing=\"0\" border=\"0\"><tr><td align=\"center\" style=\"padding:32px 16px\">")
-	sb.WriteString("<table role=\"presentation\" width=\"100%\" cellpadding=\"0\" cellspacing=\"0\" border=\"0\" style=\"max-width:600px\"><tr><td align=\"left\">")
+	sb.WriteString(fmt.Sprintf("<body style=\"margin:0;padding:0;background:#F4F6FA;font-family:%s;color:%s\">", mailFont, mailInk))
+	sb.WriteString("<table role=\"presentation\" width=\"100%\" cellpadding=\"0\" cellspacing=\"0\" border=\"0\" style=\"background:#F4F6FA\"><tr><td align=\"center\" style=\"padding:28px 14px\">")
+	sb.WriteString("<table role=\"presentation\" width=\"100%\" cellpadding=\"0\" cellspacing=\"0\" border=\"0\" style=\"max-width:600px;background:#FFFFFF;border:1px solid #E2E8F0;border-radius:16px;overflow:hidden\">")
 
-	sb.WriteString(fmt.Sprintf("<p style=\"margin:0 0 32px;font-size:18px;font-weight:700;color:%s\">%s</p>", accent, escapeHTML(greeting)))
-
-	// Date circle | title, description, when, where
+	// Header
+	sb.WriteString("<tr><td style=\"padding:24px 24px 20px;border-bottom:1px solid #EEF2F6\">")
 	sb.WriteString("<table role=\"presentation\" width=\"100%\" cellpadding=\"0\" cellspacing=\"0\" border=\"0\"><tr>")
-	if d.DayOfMonth != "" {
-		circle := "#3B8EEA"
-		if cancelled {
-			circle = "#A0A6B8"
-		}
-		sb.WriteString("<td width=\"96\" valign=\"top\" style=\"padding:0 28px 0 0\">")
-		sb.WriteString(fmt.Sprintf("<div style=\"width:96px;height:96px;border-radius:48px;background:%s;color:#ffffff;font-size:44px;font-weight:800;line-height:96px;text-align:center\">%s</div>", circle, escapeHTML(d.DayOfMonth)))
-		sb.WriteString("</td>")
-	}
-	sb.WriteString("<td valign=\"top\">")
+	sb.WriteString("<td valign=\"top\" style=\"padding-right:16px\">")
+	sb.WriteString(fmt.Sprintf("<span style=\"display:inline-block;padding:3px 9px;border-radius:9999px;background:%s;color:%s;font-size:11px;font-weight:700;letter-spacing:0.06em;text-transform:uppercase\">%s</span>", eyebrowBg, eyebrowFg, escapeHTML(eyebrow)))
 	titleDeco := ""
 	if cancelled {
-		titleDeco = "text-decoration:line-through;"
+		titleDeco = "text-decoration:line-through;color:#64748B;"
 	}
-	sb.WriteString(fmt.Sprintf("<p style=\"margin:4px 0 6px;font-size:26px;font-weight:700;line-height:32px;color:%s;%s\">%s</p>", mailInk, titleDeco, escapeHTML(d.Summary)))
-	if d.Description != "" {
-		sb.WriteString(fmt.Sprintf("<p style=\"margin:0;font-size:18px;line-height:26px;color:%s;white-space:pre-wrap\">%s</p>", mailMuted, escapeHTML(d.Description)))
+	summary := d.Summary
+	if summary == "" {
+		summary = "(no title)"
 	}
+	sb.WriteString(fmt.Sprintf("<p style=\"margin:10px 0 4px;font-size:21px;font-weight:700;line-height:27px;color:%s;%s\">%s</p>", mailInk, titleDeco, escapeHTML(summary)))
+	sb.WriteString(fmt.Sprintf("<p style=\"margin:0;font-size:13px;line-height:19px;color:%s\">%s</p>", mailMuted, escapeHTML(subtitle)))
+	sb.WriteString("</td>")
+
+	if d.DayOfMonth != "" {
+		monthHdr := strings.TrimSpace(d.MonthShort)
+		if monthHdr == "" {
+			monthHdr = "CAL"
+		}
+		sb.WriteString("<td width=\"58\" valign=\"top\" align=\"right\">")
+		sb.WriteString("<table role=\"presentation\" width=\"54\" cellpadding=\"0\" cellspacing=\"0\" border=\"0\" style=\"border:1px solid #E2E8F0;border-radius:12px;overflow:hidden;background:#FFFFFF;text-align:center\">")
+		sb.WriteString(fmt.Sprintf("<tr><td style=\"background:%s;color:#FFFFFF;font-size:10px;font-weight:700;letter-spacing:0.08em;line-height:18px;text-transform:uppercase;padding:2px 0\">%s</td></tr>", leafTopBg, escapeHTML(monthHdr)))
+		sb.WriteString(fmt.Sprintf("<tr><td style=\"color:%s;font-size:20px;font-weight:700;line-height:32px;padding:2px 0\">%s</td></tr>", mailInk, escapeHTML(d.DayOfMonth)))
+		sb.WriteString("</table>")
+		sb.WriteString("</td>")
+	}
+	sb.WriteString("</tr></table>")
+	sb.WriteString("</td></tr>")
+
+	// Event Details
+	sb.WriteString("<tr><td style=\"padding:20px 24px\">")
+	sb.WriteString("<table role=\"presentation\" width=\"100%\" cellpadding=\"0\" cellspacing=\"0\" border=\"0\">")
+
 	if d.StartFormatted != "" {
 		when := d.StartFormatted
 		if d.EndFormatted != "" {
 			when += " – " + d.EndFormatted
 		}
-		sb.WriteString(fmt.Sprintf("<p style=\"margin:18px 0 0;font-size:16px;font-weight:700;color:%s\">%s</p>", mailMuted, escapeHTML(when)))
+		sb.WriteString("<tr>")
+		sb.WriteString(fmt.Sprintf("<td width=\"86\" valign=\"top\" style=\"padding:0 12px 12px 0;font-size:13px;font-weight:600;color:%s\">When</td>", mailMuted))
+		sb.WriteString(fmt.Sprintf("<td valign=\"top\" style=\"padding:0 0 12px;font-size:14px;font-weight:500;line-height:20px;color:%s\">%s</td>", mailInk, escapeHTML(when)))
+		sb.WriteString("</tr>")
 	}
-	if d.Location != "" {
-		sb.WriteString(fmt.Sprintf("<p style=\"margin:14px 0 0;font-size:16px;color:%s\">%s</p>", mailMuted, escapeHTML(d.Location)))
+
+	if locText := mailLocationDisplay(d.Location, d.MeetingURL); locText != "" {
+		sb.WriteString("<tr>")
+		sb.WriteString(fmt.Sprintf("<td width=\"86\" valign=\"top\" style=\"padding:0 12px 12px 0;font-size:13px;font-weight:600;color:%s\">Where</td>", mailMuted))
+		sb.WriteString(fmt.Sprintf("<td valign=\"top\" style=\"padding:0 0 12px;font-size:14px;line-height:20px;color:%s\">%s</td>", mailSubtle, escapeHTML(locText)))
+		sb.WriteString("</tr>")
 	}
+
 	if d.Organizer != "" {
-		sb.WriteString(fmt.Sprintf("<p style=\"margin:8px 0 0;font-size:14px;color:%s\">Organizer: %s</p>", mailMuted, escapeHTML(strings.TrimPrefix(strings.TrimPrefix(d.Organizer, "mailto:"), "MAILTO:"))))
+		org := strings.TrimPrefix(strings.TrimPrefix(d.Organizer, "mailto:"), "MAILTO:")
+		sb.WriteString("<tr>")
+		sb.WriteString(fmt.Sprintf("<td width=\"86\" valign=\"top\" style=\"padding:0 12px 12px 0;font-size:13px;font-weight:600;color:%s\">Organizer</td>", mailMuted))
+		sb.WriteString(fmt.Sprintf("<td valign=\"top\" style=\"padding:0 0 12px;font-size:14px;line-height:20px;color:%s\">%s</td>", mailSubtle, escapeHTML(org)))
+		sb.WriteString("</tr>")
 	}
+	sb.WriteString("</table>")
+
 	if d.MeetingURL != "" && !cancelled {
-		sb.WriteString(fmt.Sprintf("<p style=\"margin:14px 0 0;font-size:16px;font-weight:700\"><a href=\"%s\" target=\"_blank\" style=\"color:%s;text-decoration:none\">Join meeting &rarr;</a></p>", escapeHTML(d.MeetingURL), mailBlue))
-	}
-	sb.WriteString("</td></tr></table>")
-
-	if d.Method == "REQUEST" && d.RSVPAcceptURL != "" {
-		sb.WriteString(fmt.Sprintf("<p style=\"margin:36px 0 12px;font-size:15px;font-weight:700;color:%s\">Going?</p><div>", mailInk))
-		sb.WriteString(mailPill(d.RSVPAcceptURL, "Yes", fmt.Sprintf(mailDotPattern, "#10B981")))
-		if d.RSVPTentURL != "" {
-			sb.WriteString(mailPill(d.RSVPTentURL, "Maybe", fmt.Sprintf(mailDotPattern, "#F59E0B")))
-		}
-		sb.WriteString(mailPill(d.RSVPDeclURL, "No", fmt.Sprintf(mailDotPattern, "#EF4444")))
+		sb.WriteString("<div style=\"margin-top:6px\">")
+		sb.WriteString(fmt.Sprintf("<a href=\"%s\" target=\"_blank\" rel=\"noopener noreferrer\" style=\"display:inline-block;background:%s;color:#FFFFFF;font-size:14px;font-weight:600;line-height:20px;padding:10px 20px;border-radius:8px;text-decoration:none\">Join meeting</a>", escapeHTML(d.MeetingURL), mailBlue))
+		sb.WriteString(fmt.Sprintf("<div style=\"margin-top:6px;font-size:12px;color:%s;word-break:break-all\">%s</div>", mailMuted, escapeHTML(d.MeetingURL)))
 		sb.WriteString("</div>")
 	}
 
-	if d.Method == "REQUEST" && (d.GoogleCalendarURL != "" || d.OutlookCalendarURL != "" || d.ICSURL != "") {
-		sb.WriteString(fmt.Sprintf("<p style=\"margin:24px 0 12px;font-size:15px;font-weight:700;color:%s\">Add to calendar</p><div>", mailInk))
-		if d.GoogleCalendarURL != "" {
-			sb.WriteString(mailPill(d.GoogleCalendarURL, "Google", mailIcon("google", "")))
+	if d.Description != "" {
+		sb.WriteString(fmt.Sprintf("<div style=\"margin-top:16px;padding:12px 14px;background:#F8FAFC;border:1px solid #E2E8F0;border-radius:10px;font-size:13px;line-height:20px;color:#334155;white-space:pre-wrap\">%s</div>", escapeHTML(d.Description)))
+	}
+	sb.WriteString("</td></tr>")
+
+	hasRSVP := d.Method == "REQUEST" && d.RSVPAcceptURL != ""
+	hasAddLinks := d.Method == "REQUEST" && (d.GoogleCalendarURL != "" || d.OutlookCalendarURL != "" || d.ICSURL != "")
+	if hasRSVP || hasAddLinks {
+		sb.WriteString("<tr><td style=\"background:#F8FAFC;border-top:1px solid #EEF2F6;padding:18px 24px\">")
+		if hasRSVP {
+			sb.WriteString(fmt.Sprintf("<p style=\"margin:0 0 10px;font-size:13px;font-weight:600;color:%s\">Going?</p><div>", mailSubtle))
+			sb.WriteString(mailRsvpButton(d.RSVPAcceptURL, "Yes", "#059669", "#FFFFFF", "#059669"))
+			if d.RSVPTentURL != "" {
+				sb.WriteString(mailRsvpButton(d.RSVPTentURL, "Maybe", "#FFFFFF", "#B45309", "#FCD34D"))
+			}
+			sb.WriteString(mailRsvpButton(d.RSVPDeclURL, "No", "#FFFFFF", "#B91C1C", "#FCA5A5"))
+			sb.WriteString("</div>")
 		}
-		if d.OutlookCalendarURL != "" {
-			sb.WriteString(mailPill(d.OutlookCalendarURL, "Outlook", mailIcon("outlook", "")))
+		if hasAddLinks {
+			topMargin := "0"
+			if hasRSVP {
+				topMargin = "16px"
+			}
+			sb.WriteString(fmt.Sprintf("<p style=\"margin:%s 0 10px;font-size:12px;font-weight:600;color:%s\">Add to calendar</p><div>", topMargin, mailMuted))
+			if d.GoogleCalendarURL != "" {
+				sb.WriteString(mailCalPillLink(d.GoogleCalendarURL, "Google", "#4285F4", "G"))
+			}
+			if d.OutlookCalendarURL != "" {
+				sb.WriteString(mailCalPillLink(d.OutlookCalendarURL, "Outlook", "#0078D4", "O"))
+			}
+			if d.ICSURL != "" {
+				sb.WriteString(mailCalPillLink(d.ICSURL, "Apple", "#111827", "A"))
+				sb.WriteString(mailCalPillLink(d.ICSURL, "Other (.ics)", "#475569", "+"))
+			}
+			sb.WriteString("</div>")
 		}
-		if d.ICSURL != "" {
-			sb.WriteString(mailPill(d.ICSURL, "Apple", mailIcon("apple", "")))
-			sb.WriteString(mailPill(d.ICSURL, "Other", mailIcon("plus", "")))
-		}
-		sb.WriteString("</div>")
+		sb.WriteString("</td></tr>")
 	}
 
-	sb.WriteString("<p style=\"margin:36px 0 0;font-size:12px;color:#A0A6B8\">Sent with Airsend Calendar</p>")
-	sb.WriteString("</td></tr></table></td></tr></table></body></html>")
+	sb.WriteString("</table>")
+	sb.WriteString("<table role=\"presentation\" width=\"100%\" cellpadding=\"0\" cellspacing=\"0\" border=\"0\" style=\"max-width:600px\"><tr><td align=\"center\" style=\"padding:16px 8px 0;font-size:12px;color:#94A3B8\">Sent with Airsend Calendar</td></tr></table>")
+	sb.WriteString("</td></tr></table></body></html>")
 	return sb.String()
 }
 

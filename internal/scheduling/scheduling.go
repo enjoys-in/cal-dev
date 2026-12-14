@@ -409,6 +409,7 @@ func (svc *Service) sendViaBYOSMTP(ctx context.Context, msg *models.SchedulingMe
 	startFmt := ""
 	endFmt := ""
 	dayOfMonth := ""
+	monthShort := ""
 	recipientName := ""
 	summary := "Calendar Event"
 	description := ""
@@ -426,6 +427,7 @@ func (svc *Service) sendViaBYOSMTP(ctx context.Context, msg *models.SchedulingMe
 		}
 		if event.AllDay {
 			dayOfMonth = event.DTStart.UTC().Format("2")
+			monthShort = strings.ToUpper(event.DTStart.UTC().Format("Jan"))
 			// Date only; DTEND of an all-day event is exclusive, so show the last day.
 			startFmt = event.DTStart.UTC().Format("Mon, 02 Jan 2006")
 			if event.DTEnd != nil {
@@ -441,6 +443,7 @@ func (svc *Service) sendViaBYOSMTP(ctx context.Context, msg *models.SchedulingMe
 			}
 			const layout = "Mon, 02 Jan 2006 15:04 MST"
 			dayOfMonth = event.DTStart.In(loc).Format("2")
+			monthShort = strings.ToUpper(event.DTStart.In(loc).Format("Jan"))
 			startFmt = event.DTStart.In(loc).Format(layout)
 			if event.DTEnd != nil {
 				end := event.DTEnd.In(loc)
@@ -482,6 +485,7 @@ func (svc *Service) sendViaBYOSMTP(ctx context.Context, msg *models.SchedulingMe
 		RawICS:         msg.RawICS,
 		RecipientName:  recipientName,
 		DayOfMonth:     dayOfMonth,
+		MonthShort:     monthShort,
 		IsUpdate:       msg.Method == "REQUEST" && event != nil && event.Sequence > 0,
 		MeetingURL:     meetingURL(location, description),
 	}
