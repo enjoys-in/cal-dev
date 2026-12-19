@@ -2,6 +2,7 @@ package mcpserver
 
 import (
 	"context"
+	"crypto/hmac"
 	"crypto/sha256"
 	"errors"
 	"fmt"
@@ -50,19 +51,36 @@ type VerifierConfig struct {
 	Auth *auth.Service
 
 	// OAuth access tokens issued by airsend-api to MCP clients (Claude, ChatGPT, ...): HS256 JWTs
-	// with header typ "at+jwt", signed with MCPSecret (MCP_JWT_SECRET, shared only between
-	// airsend-api and the MCP servers). iss must be one of Issuers (MCP_AUTHORIZATION_SERVERS),
-	// aud must be Resource (this endpoint's URL) and scope must contain Scope.
-	MCPSecret string
-	Issuers   []string
-	Resource  string
-	Scope     string
+	// with header typ "at+jwt", signed with AccessTokenKey (see the function of that name). iss
+	// must be one of Issuers (MCP_AUTHORIZATION_SERVERS), aud must be Resource (this endpoint's
+	// URL) and scope must contain Scope. A nil key refuses access tokens.
+	AccessTokenKey []byte
+	Issuers        []string
+	Resource       string
+	Scope          string
 
 	// CheckKey verifies personal API keys (as_mcp_...); nil refuses them.
 	CheckKey KeyChecker
 
 	// resolveUser replaces Auth.ResolveUserFromToken in tests.
 	resolveUser func(context.Context, *auth.Claims) (*auth.ResolvedAuth, error)
+}
+
+// accessTokenKeyLabel must match ACCESS_TOKEN_KEY_LABEL in airsend-api (src/modules/mcp).
+const accessTokenKeyLabel = "airsend:mcp:access-token:v1"
+
+// AccessTokenKey derives the key MCP access tokens are signed with from the JWT secret every
+// Airsend service shares (AUTH_JWT_SECRET here, JWT_SECRET_TOKEN in airsend-api):
+// HMAC-SHA256(secret, label). Nothing new to configure, yet it is not the login secret itself,
+// so an access token given to an AI client never verifies as an Airsend login. nil for an empty
+// secret.
+func AccessTokenKey(sharedSecret string) []byte {
+	if sharedSecret == "" {
+		return nil
+	}
+	mac := hmac.New(sha256.New, []byte(sharedSecret))
+	mac.Write([]byte(accessTokenKeyLabel))
+	return mac.Sum(nil)
 }
 
 // Verifier accepts, as Authorization: Bearer <credential>:
@@ -164,11 +182,11 @@ type accessClaims struct {
 
 // parseAccessToken verifies an MCP OAuth access token.
 func (cfg VerifierConfig) parseAccessToken(token string) (accessClaims, error) {
-	if len(cfg.MCPSecret) < 32 {
-		return accessClaims{}, errors.New("MCP_JWT_SECRET is not set")
+	if len(cfg.AccessTokenKey) == 0 {
+		return accessClaims{}, errors.New("no access-token key (AUTH_JWT_SECRET is empty)")
 	}
 	mc := jwt.MapClaims{}
-	_, err := jwt.ParseWithClaims(token, mc, func(*jwt.Token) (any, error) { return []byte(cfg.MCPSecret), nil },
+	_, err := jwt.ParseWithClaims(token, mc, func(*jwt.Token) (any, error) { return cfg.AccessTokenKey, nil },
 		jwt.WithValidMethods([]string{"HS256"}),
 		jwt.WithAudience(cfg.Resource),
 		jwt.WithExpirationRequired(),

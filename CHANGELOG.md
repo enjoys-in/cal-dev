@@ -14,13 +14,14 @@ bump it and add an entry here in the same commit.
 - OAuth protected-resource metadata (RFC 9728) at `/.well-known/oauth-protected-resource/mcp`; a
   request without valid credentials gets `401` pointing at it.
 - `/mcp` accepts three kinds of `Authorization: Bearer` credential:
-  - OAuth access tokens issued by airsend-api to connector apps (checked locally: `MCP_JWT_SECRET`,
-    issuer, audience `<CALDEV_PUBLIC_URL>/mcp`, scope `calendar`);
+  - OAuth access tokens issued by airsend-api to connector apps (checked locally: signature with a
+    key derived from `AUTH_JWT_SECRET` as HMAC-SHA256 of `airsend:mcp:access-token:v1`, issuer,
+    audience `<CALDEV_PUBLIC_URL>/mcp`, scope `calendar`). No separate secret to configure, and the
+    tokens never verify as Airsend logins;
   - personal API keys `as_mcp_...`, checked with airsend-api and cached for 60 seconds;
   - Airsend login JWTs, as for JMAP.
-- Settings `MCP_ENABLED` (default `true`), `MCP_AUTHORIZATION_SERVERS`, `MCP_JWT_SECRET`,
-  `AIRSEND_MCP_INTROSPECT_URL`. Startup refuses an `MCP_JWT_SECRET` shorter than 32 characters or
-  equal to `AUTH_JWT_SECRET`.
+- Settings `MCP_ENABLED` (default `true`), `MCP_AUTHORIZATION_SERVERS`,
+  `AIRSEND_MCP_INTROSPECT_URL`.
 - `internal/version`: the single version constant, now reported in the `Server` header, `/health`,
   outgoing `User-Agent` headers and the MCP server info.
 

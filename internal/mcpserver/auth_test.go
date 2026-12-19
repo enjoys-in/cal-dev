@@ -16,7 +16,6 @@ import (
 )
 
 const (
-	testMCPSecret   = "0123456789abcdef0123456789abcdef-mcp"
 	testLoginSecret = "login-secret-0123456789abcdef"
 	testIssuer      = "https://api.airsend.in"
 	testResource    = "https://cal.example/mcp"
@@ -24,12 +23,12 @@ const (
 
 func testVerifierConfig(check KeyChecker) VerifierConfig {
 	return VerifierConfig{
-		Auth:      auth.NewService(nil, &config.AuthConfig{JWTSecret: testLoginSecret, JWTIssuer: "ENJOYS", RequireExp: true}),
-		MCPSecret: testMCPSecret,
-		Issuers:   []string{testIssuer},
-		Resource:  testResource,
-		Scope:     "calendar",
-		CheckKey:  check,
+		Auth:           auth.NewService(nil, &config.AuthConfig{JWTSecret: testLoginSecret, JWTIssuer: "ENJOYS", RequireExp: true}),
+		AccessTokenKey: AccessTokenKey(testLoginSecret),
+		Issuers:        []string{testIssuer},
+		Resource:       testResource,
+		Scope:          "calendar",
+		CheckKey:       check,
 		resolveUser: func(_ context.Context, c *auth.Claims) (*auth.ResolvedAuth, error) {
 			if c.Email == "gone@airsend.in" {
 				return nil, auth.ErrAccountInactive
@@ -39,7 +38,9 @@ func testVerifierConfig(check KeyChecker) VerifierConfig {
 	}
 }
 
-func accessToken(t *testing.T, mutate func(jwt.MapClaims), secret string) string {
+// accessToken signs like airsend-api; key is AccessTokenKey(testLoginSecret) unless a test
+// passes another.
+func accessToken(t *testing.T, mutate func(jwt.MapClaims), key []byte) string {
 	t.Helper()
 	claims := jwt.MapClaims{
 		"iss": testIssuer, "aud": testResource, "sub": "7", "email": "me@airsend.in",
@@ -50,7 +51,7 @@ func accessToken(t *testing.T, mutate func(jwt.MapClaims), secret string) string
 	}
 	tok := jwt.NewWithClaims(jwt.SigningMethodHS256, claims)
 	tok.Header["typ"] = "at+jwt"
-	s, err := tok.SignedString([]byte(secret))
+	s, err := tok.SignedString(key)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -62,7 +63,7 @@ func verify(cfg VerifierConfig, token string) (*mcpauth.TokenInfo, error) {
 }
 
 func TestVerifierAcceptsMCPAccessToken(t *testing.T) {
-	info, err := verify(testVerifierConfig(nil), accessToken(t, nil, testMCPSecret))
+	info, err := verify(testVerifierConfig(nil), accessToken(t, nil, AccessTokenKey(testLoginSecret)))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -74,13 +75,13 @@ func TestVerifierAcceptsMCPAccessToken(t *testing.T) {
 
 func TestVerifierRejectsBadAccessTokens(t *testing.T) {
 	cases := map[string]string{
-		"wrong secret":   accessToken(t, nil, testLoginSecret),
-		"other audience": accessToken(t, func(c jwt.MapClaims) { c["aud"] = "https://tasks.example/mcp" }, testMCPSecret),
-		"other issuer":   accessToken(t, func(c jwt.MapClaims) { c["iss"] = "https://evil.example" }, testMCPSecret),
-		"no scope":       accessToken(t, func(c jwt.MapClaims) { c["scope"] = "tasks" }, testMCPSecret),
-		"expired":        accessToken(t, func(c jwt.MapClaims) { c["exp"] = time.Now().Add(-time.Hour).Unix() }, testMCPSecret),
-		"no exp":         accessToken(t, func(c jwt.MapClaims) { delete(c, "exp") }, testMCPSecret),
-		"inactive":       accessToken(t, func(c jwt.MapClaims) { c["email"] = "gone@airsend.in" }, testMCPSecret),
+		"raw login secret": accessToken(t, nil, []byte(testLoginSecret)),
+		"other audience":   accessToken(t, func(c jwt.MapClaims) { c["aud"] = "https://tasks.example/mcp" }, AccessTokenKey(testLoginSecret)),
+		"other issuer":     accessToken(t, func(c jwt.MapClaims) { c["iss"] = "https://evil.example" }, AccessTokenKey(testLoginSecret)),
+		"no scope":         accessToken(t, func(c jwt.MapClaims) { c["scope"] = "tasks" }, AccessTokenKey(testLoginSecret)),
+		"expired":          accessToken(t, func(c jwt.MapClaims) { c["exp"] = time.Now().Add(-time.Hour).Unix() }, AccessTokenKey(testLoginSecret)),
+		"no exp":           accessToken(t, func(c jwt.MapClaims) { delete(c, "exp") }, AccessTokenKey(testLoginSecret)),
+		"inactive":         accessToken(t, func(c jwt.MapClaims) { c["email"] = "gone@airsend.in" }, AccessTokenKey(testLoginSecret)),
 	}
 	for name, tok := range cases {
 		if _, err := verify(testVerifierConfig(nil), tok); !errors.Is(err, mcpauth.ErrInvalidToken) {
@@ -88,9 +89,9 @@ func TestVerifierRejectsBadAccessTokens(t *testing.T) {
 		}
 	}
 	cfg := testVerifierConfig(nil)
-	cfg.MCPSecret = ""
-	if _, err := verify(cfg, accessToken(t, nil, testMCPSecret)); !errors.Is(err, mcpauth.ErrInvalidToken) {
-		t.Errorf("without MCP_JWT_SECRET: err = %v", err)
+	cfg.AccessTokenKey = nil
+	if _, err := verify(cfg, accessToken(t, nil, AccessTokenKey(testLoginSecret))); !errors.Is(err, mcpauth.ErrInvalidToken) {
+		t.Errorf("without a key: err = %v", err)
 	}
 }
 

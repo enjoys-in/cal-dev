@@ -366,11 +366,11 @@ func main() {
 	// ============================================================
 	if cfg.MCP.Enabled {
 		verifierCfg := mcpserver.VerifierConfig{
-			Auth:      authSvc,
-			MCPSecret: cfg.MCP.JWTSecret,
-			Issuers:   cfg.MCP.AuthorizationServers,
-			Resource:  baseURL + mcpserver.Path,
-			Scope:     "calendar",
+			Auth:           authSvc,
+			AccessTokenKey: mcpserver.AccessTokenKey(cfg.Auth.JWTSecret),
+			Issuers:        cfg.MCP.AuthorizationServers,
+			Resource:       baseURL + mcpserver.Path,
+			Scope:          "calendar",
 		}
 		// Personal MCP API keys (as_mcp_...) are checked with airsend-api over the signed internal channel.
 		introspectURL := cfg.MCP.IntrospectURL
@@ -406,7 +406,7 @@ func main() {
 		app.Get(mcpserver.MetadataPath, serveResourceMeta)
 		app.Get("/.well-known/oauth-protected-resource", serveResourceMeta)
 		log.Printf("MCP credentials: OAuth access tokens %v, API keys %v, Airsend login JWTs true",
-			len(cfg.MCP.JWTSecret) >= 32 && len(cfg.MCP.AuthorizationServers) > 0, verifierCfg.CheckKey != nil)
+			len(verifierCfg.AccessTokenKey) > 0 && len(cfg.MCP.AuthorizationServers) > 0, verifierCfg.CheckKey != nil)
 		if len(cfg.MCP.AuthorizationServers) == 0 {
 			log.Printf("MCP: %s%s (no MCP_AUTHORIZATION_SERVERS: clients need a token configured directly)", baseURL, mcpserver.Path)
 		} else {

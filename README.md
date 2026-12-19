@@ -223,7 +223,6 @@ All configuration via environment variables. See `.env.example` for the full lis
 | `SSE_HEARTBEAT_SECONDS` | `20` | Keep-alive interval for `/jmap/eventsource` |
 | `MCP_ENABLED` | `true` | Serve the MCP endpoint `/mcp` and its OAuth protected-resource metadata |
 | `MCP_AUTHORIZATION_SERVERS` | — | Comma-separated OAuth authorization server issuer URLs advertised to MCP clients and accepted as the `iss` of access tokens, e.g. `https://api.airsend.in` |
-| `MCP_JWT_SECRET` | — | Verifies MCP OAuth access tokens: the same value as airsend-api's `MCP_JWT_SECRET`, at least 32 characters, different from `AUTH_JWT_SECRET`. Empty: OAuth access tokens are refused |
 | `AIRSEND_MCP_INTROSPECT_URL` | derived from `AIRSEND_INTERNAL_URL` | airsend-api route that checks `as_mcp_` API keys |
 | `AUTH_BASIC_ENABLED` | `true` | Enable Basic Auth (email + app password); `false` makes `/dav` and `/feeds` refuse Basic credentials |
 | `WORKER_CONCURRENCY` | `4` | Background job worker threads (values below 1 become 1) |
@@ -303,7 +302,7 @@ OAuth authorization server; CalDev only checks credentials. `Authorization: Bear
 
 | Credential | Who uses it | Checked |
 |---|---|---|
-| OAuth access token (JWT, `typ: at+jwt`) | Claude, ChatGPT and other apps with a connector screen: they register, the user signs in and clicks Allow on `airsend.in/v2/oauth/authorize`, and the app renews the 1-hour token with its refresh token | Locally: `MCP_JWT_SECRET`, `iss` in `MCP_AUTHORIZATION_SERVERS`, `aud` = `<CALDEV_PUBLIC_URL>/mcp`, scope `calendar` |
+| OAuth access token (JWT, `typ: at+jwt`) | Claude, ChatGPT and other apps with a connector screen: they register, the user signs in and clicks Allow on `airsend.in/v2/oauth/authorize`, and the app renews the 1-hour token with its refresh token | Locally: signature with a key derived from `AUTH_JWT_SECRET` (never the login secret itself), `iss` in `MCP_AUTHORIZATION_SERVERS`, `aud` = `<CALDEV_PUBLIC_URL>/mcp`, scope `calendar` |
 | Personal API key (`as_mcp_...`) | Claude Code, Cursor, scripts: created in Airsend Settings → AI connectors | With airsend-api (`/api/v1/internal/mcp/introspect`, signed with `AIRSEND_INTERNAL_TOKEN`/`_SECRET`), cached 60 s |
 | Airsend login JWT | Development, direct use | As in JMAP |
 
