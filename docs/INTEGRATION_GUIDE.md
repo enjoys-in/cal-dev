@@ -25,7 +25,7 @@ Authorization: Basic <base64(email:app_password)>
 Users generate application-specific passwords via `POST /api/app-passwords/`.
 
 ### 1.3 Optional Application Signature Headers
-When `APP_SIGNATURE` or `APP_API_KEY` are configured in `.env`, requests may include:
+`X-App-Name` and `X-App-Version` are required on `/api/*` and `/jmap/*` calls (any non-empty value is accepted). When `APP_SIGNATURE` or `APP_API_KEY` are configured in `.env`, requests must also include:
 ```http
 X-App-Name: AirSend
 X-App-Version: 1.0.0

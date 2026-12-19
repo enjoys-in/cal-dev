@@ -64,7 +64,7 @@ X-App-Name: AirSend
 X-App-Version: 1.0.0
 ```
 
-plus `x-api-key` and `x-signature` if the deployment configures them. Without them you get `400 Invalid or missing X-App-Name` (or `401 … x-api-key`) — that is not an auth problem.
+Both are required but any non-empty value is accepted (they identify your client; they are not secrets). Plus `x-api-key` and `x-signature` if the deployment configures them. Without them you get `400 Missing X-App-Name` / `400 Missing X-App-Version` (or `401 … x-api-key`) — that is not an auth problem.
 
 ### CORS
 

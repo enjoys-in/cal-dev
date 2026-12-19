@@ -396,12 +396,13 @@ func OnboardAuth(authSvc *auth.Service, s *store.Store) fiber.Handler {
 	}
 }
 
-// AppHeaders validates the required application headers:
-//   - X-App-Version  (must match configured version)
-//   - X-App-Name     (must match configured app name)
-//   - x-api-key      (must match configured API key)
+// AppHeaders validates the application headers:
+//   - X-App-Name     (required, any non-empty value: identifies the client, not a secret)
+//   - X-App-Version  (required, any non-empty value)
+//   - x-api-key      (only when APP_API_KEY is configured: must match)
+//   - x-signature    (only when APP_SIGNATURE is configured: must match)
 //
-// Requests missing or mismatching any of these headers are rejected.
+// Requests missing X-App-Name / X-App-Version, or failing a configured secret, are rejected.
 func AppHeaders(appCfg *config.AppConfig) fiber.Handler {
 	return func(c *fiber.Ctx) error {
 		// Skip health-check, well-known discovery, EventSource, onboarding, and CalDAV/feed paths from header validation
@@ -427,18 +428,12 @@ func AppHeaders(appCfg *config.AppConfig) fiber.Handler {
 			}
 		}
 
-		// Validate X-App-Name
-		if appCfg.Name != "" {
-			if name := c.Get("X-App-Name"); !strings.EqualFold(name, appCfg.Name) {
-				return c.Status(400).JSON(fiber.Map{"error": "Invalid or missing X-App-Name"})
-			}
+		// X-App-Name and X-App-Version must be present; their values are not checked.
+		if strings.TrimSpace(c.Get("X-App-Name")) == "" {
+			return c.Status(400).JSON(fiber.Map{"error": "Missing X-App-Name"})
 		}
-
-		// Validate X-App-Version
-		if appCfg.Version != "" {
-			if ver := c.Get("X-App-Version"); ver != appCfg.Version {
-				return c.Status(400).JSON(fiber.Map{"error": "Invalid or missing X-App-Version"})
-			}
+		if strings.TrimSpace(c.Get("X-App-Version")) == "" {
+			return c.Status(400).JSON(fiber.Map{"error": "Missing X-App-Version"})
 		}
 
 		// Validate x-signature

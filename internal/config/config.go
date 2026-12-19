@@ -59,11 +59,10 @@ type SharingConfig struct {
 	OrgVisible bool
 }
 
-// AppConfig holds application-level header validation settings.
+// AppConfig holds application-level header validation settings. X-App-Name and X-App-Version are
+// required on every request but their values are free-form, so they are not configured here.
 type AppConfig struct {
 	APIKey    string // expected value of x-api-key header
-	Name      string // expected value of X-App-Name header
-	Version   string // expected value of X-App-Version header
 	Signature string // expected value of x-signature header
 }
 
@@ -214,8 +213,6 @@ func Load() *Config {
 		},
 		App: AppConfig{
 			APIKey:    envStr("APP_API_KEY", ""),
-			Name:      envStr("APP_NAME", "AirSend"),
-			Version:   envStr("APP_VERSION", "1.0.0"),
 			Signature: envStr("APP_SIGNATURE", ""),
 		},
 
