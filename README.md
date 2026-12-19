@@ -222,7 +222,9 @@ All configuration via environment variables. See `.env.example` for the full lis
 | `AVAILABILITY_ORG_VISIBLE` | `false` | Let users with the same non-empty `mail_accounts.tenant_name` see each other's free/busy without an explicit share. Only enable if `tenant_name` really identifies an organisation |
 | `SSE_HEARTBEAT_SECONDS` | `20` | Keep-alive interval for `/jmap/eventsource` |
 | `MCP_ENABLED` | `true` | Serve the MCP endpoint `/mcp` and its OAuth protected-resource metadata |
-| `MCP_AUTHORIZATION_SERVERS` | — | Comma-separated OAuth authorization server issuer URLs advertised to MCP clients (airsend-api). Empty: clients need a token configured directly |
+| `MCP_AUTHORIZATION_SERVERS` | — | Comma-separated OAuth authorization server issuer URLs advertised to MCP clients and accepted as the `iss` of access tokens, e.g. `https://api.airsend.in` |
+| `MCP_JWT_SECRET` | — | Verifies MCP OAuth access tokens: the same value as airsend-api's `MCP_JWT_SECRET`, at least 32 characters, different from `AUTH_JWT_SECRET`. Empty: OAuth access tokens are refused |
+| `AIRSEND_MCP_INTROSPECT_URL` | derived from `AIRSEND_INTERNAL_URL` | airsend-api route that checks `as_mcp_` API keys |
 | `AUTH_BASIC_ENABLED` | `true` | Enable Basic Auth (email + app password); `false` makes `/dav` and `/feeds` refuse Basic credentials |
 | `WORKER_CONCURRENCY` | `4` | Background job worker threads (values below 1 become 1) |
 | `WORKER_RETRY_MAX` | `3` | Max retry attempts for failed jobs |
@@ -296,19 +298,27 @@ POST   /api/subscriptions/:id/sync  → Trigger immediate sync
 POST /mcp                                        → MCP streamable HTTP (stateless, JSON responses)
 GET  /.well-known/oauth-protected-resource/mcp   → RFC 9728 protected-resource metadata (public)
 ```
-Lets AI clients (Claude, ChatGPT, IDE agents) read and manage the signed-in user's calendar. Authenticate with the
-same Airsend JWT as JMAP (`Authorization: Bearer <jwt>`, issued by airsend-api). Without a valid token the answer is
-`401` with `WWW-Authenticate: Bearer resource_metadata="<CALDEV_PUBLIC_URL>/.well-known/oauth-protected-resource/mcp"`,
-whose `authorization_servers` come from `MCP_AUTHORIZATION_SERVERS`.
+Lets AI clients (Claude, ChatGPT, IDE agents) read and manage the signed-in user's calendar. airsend-api is the
+OAuth authorization server; CalDev only checks credentials. `Authorization: Bearer` accepts:
+
+| Credential | Who uses it | Checked |
+|---|---|---|
+| OAuth access token (JWT, `typ: at+jwt`) | Claude, ChatGPT and other apps with a connector screen: they register, the user signs in and clicks Allow on `airsend.in/v2/oauth/authorize`, and the app renews the 1-hour token with its refresh token | Locally: `MCP_JWT_SECRET`, `iss` in `MCP_AUTHORIZATION_SERVERS`, `aud` = `<CALDEV_PUBLIC_URL>/mcp`, scope `calendar` |
+| Personal API key (`as_mcp_...`) | Claude Code, Cursor, scripts: created in Airsend Settings → AI connectors | With airsend-api (`/api/v1/internal/mcp/introspect`, signed with `AIRSEND_INTERNAL_TOKEN`/`_SECRET`), cached 60 s |
+| Airsend login JWT | Development, direct use | As in JMAP |
+
+Every credential must also map to an active CalDev account. Without a valid one the answer is `401` with
+`WWW-Authenticate: Bearer resource_metadata="<CALDEV_PUBLIC_URL>/.well-known/oauth-protected-resource/mcp"`, whose
+`authorization_servers` come from `MCP_AUTHORIZATION_SERVERS`.
 
 Tools: `get_current_user`, `list_calendars`, `list_events`, `get_event`, `create_event`, `update_event`,
 `delete_event`, `get_availability`. They run through the JMAP methods, so invitations, updates and cancellations are
 emailed to attendees exactly as from the app. To add a tool, write a `ToolFunc` and register it with `addTool` in
 `internal/mcpserver/calendar.go`: the input/output JSON schemas come from the Go structs.
 
-Connect a client with a token directly (until OAuth is wired), e.g. Claude Code:
+Connect Claude.ai / ChatGPT: add a custom connector with `https://calender.airsend.in/mcp`. Claude Code with an API key:
 ```
-claude mcp add --transport http airsend-calendar https://calender.airsend.in/mcp --header "Authorization: Bearer <jwt>"
+claude mcp add --transport http airsend-calendar https://calender.airsend.in/mcp --header "Authorization: Bearer as_mcp_..."
 ```
 
 ### Recurring Events & Exceptions

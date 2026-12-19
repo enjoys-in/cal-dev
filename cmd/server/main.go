@@ -115,7 +115,8 @@ func main() {
 	authSvc := auth.NewService(db, &cfg.Auth)
 	schedulingSvc := scheduling.NewService(db, jobQueue)
 	schedulingSvc.SetSecrets(cfg.Auth.JWTSecret, cfg.Server.PublicURL())
-	if c := airsend.New(cfg.Airsend.InternalURL, cfg.Airsend.Token, cfg.Airsend.Secret, cfg.Airsend.Timeout); c != nil {
+	airsendClient := airsend.New(cfg.Airsend.InternalURL, cfg.Airsend.Token, cfg.Airsend.Secret, cfg.Airsend.Timeout)
+	if c := airsendClient; c != nil {
 		schedulingSvc.SetAirsendClient(c)
 		log.Printf("Calendar emails of internal accounts go to airsend-api (%s)", cfg.Airsend.InternalURL)
 	} else {
@@ -362,9 +363,35 @@ func main() {
 	// MCP — AI clients (Claude, ChatGPT, IDEs) on the calendar, with the account's Airsend JWT
 	// ============================================================
 	if cfg.MCP.Enabled {
+		verifierCfg := mcpserver.VerifierConfig{
+			Auth:      authSvc,
+			MCPSecret: cfg.MCP.JWTSecret,
+			Issuers:   cfg.MCP.AuthorizationServers,
+			Resource:  baseURL + mcpserver.Path,
+			Scope:     "calendar",
+		}
+		// Personal MCP API keys (as_mcp_...) are checked with airsend-api over the signed internal channel.
+		introspectURL := cfg.MCP.IntrospectURL
+		if introspectURL == "" {
+			introspectURL = airsend.IntrospectURL(cfg.Airsend.InternalURL)
+		}
+		if airsendClient != nil && introspectURL != "" {
+			resource := verifierCfg.Resource
+			verifierCfg.CheckKey = func(ctx context.Context, key string) (mcpserver.KeyInfo, error) {
+				k, err := airsendClient.IntrospectMCPKey(ctx, introspectURL, key, resource)
+				if err != nil {
+					return mcpserver.KeyInfo{}, err
+				}
+				info := mcpserver.KeyInfo{Active: k.Active, Email: k.Email, Scope: k.Scope}
+				if k.Exp > 0 {
+					info.Exp = time.Unix(k.Exp, 0)
+				}
+				return info, nil
+			}
+		}
 		app.All(mcpserver.Path, adaptor.HTTPHandler(mcpserver.Handler(mcpserver.Options{
 			PublicURL: baseURL,
-			Verify:    mcpserver.Verifier(authSvc),
+			Verify:    mcpserver.Verifier(verifierCfg),
 			JMAP:      jmapHandler,
 			Version:   cfg.App.Version,
 		})))
@@ -376,6 +403,8 @@ func main() {
 		}
 		app.Get(mcpserver.MetadataPath, serveResourceMeta)
 		app.Get("/.well-known/oauth-protected-resource", serveResourceMeta)
+		log.Printf("MCP credentials: OAuth access tokens %v, API keys %v, Airsend login JWTs true",
+			len(cfg.MCP.JWTSecret) >= 32 && len(cfg.MCP.AuthorizationServers) > 0, verifierCfg.CheckKey != nil)
 		if len(cfg.MCP.AuthorizationServers) == 0 {
 			log.Printf("MCP: %s%s (no MCP_AUTHORIZATION_SERVERS: clients need a token configured directly)", baseURL, mcpserver.Path)
 		} else {

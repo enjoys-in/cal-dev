@@ -32,8 +32,16 @@ type MCPConfig struct {
 	// AuthorizationServers are the OAuth authorization server issuer URLs advertised in the
 	// protected-resource metadata (RFC 9728), comma-separated in MCP_AUTHORIZATION_SERVERS —
 	// airsend-api, which issues the Airsend JWTs. Empty: none advertised; clients must then be
-	// given a token directly (Authorization: Bearer <jwt>).
+	// given a token directly (Authorization: Bearer <jwt>). OAuth access tokens must carry one
+	// of these as their iss.
 	AuthorizationServers []string
+	// JWTSecret verifies the OAuth access tokens airsend-api issues to MCP clients
+	// (MCP_JWT_SECRET, the same value as airsend-api's; at least 32 characters). Empty: only API
+	// keys and Airsend login JWTs are accepted.
+	JWTSecret string
+	// IntrospectURL is airsend-api's MCP API key check (AIRSEND_MCP_INTROSPECT_URL, default
+	// derived from AIRSEND_INTERNAL_URL). Signed with AIRSEND_INTERNAL_TOKEN / _SECRET.
+	IntrospectURL string
 }
 
 // AirsendConfig is the airsend-api internal route that sends calendar emails of internal
@@ -231,6 +239,8 @@ func Load() *Config {
 		MCP: MCPConfig{
 			Enabled:              envBool("MCP_ENABLED", true),
 			AuthorizationServers: envList("MCP_AUTHORIZATION_SERVERS"),
+			JWTSecret:            envStr("MCP_JWT_SECRET", ""),
+			IntrospectURL:        envStr("AIRSEND_MCP_INTROSPECT_URL", ""),
 		},
 		Worker: WorkerConfig{
 			Concurrency:     envInt("WORKER_CONCURRENCY", 4),
@@ -292,6 +302,16 @@ func (c *Config) Validate() (fatal, warnings []string) {
 	if c.Airsend.InternalURL != "" && !strings.HasPrefix(strings.ToLower(c.Airsend.InternalURL), "https://") &&
 		!strings.Contains(c.Airsend.InternalURL, "://localhost") && !strings.Contains(c.Airsend.InternalURL, "://airsend-api") {
 		warnings = append(warnings, "AIRSEND_INTERNAL_URL is not https: calendar emails would cross the network unencrypted")
+	}
+	if c.MCP.Enabled && c.MCP.JWTSecret != "" {
+		if len(c.MCP.JWTSecret) < 32 {
+			fatal = append(fatal, "MCP_JWT_SECRET is shorter than 32 characters (generate one with openssl rand -hex 32)")
+		} else if c.MCP.JWTSecret == c.Auth.JWTSecret {
+			fatal = append(fatal, "MCP_JWT_SECRET must differ from AUTH_JWT_SECRET: MCP access tokens would then work as Airsend logins")
+		}
+		if len(c.MCP.AuthorizationServers) == 0 {
+			warnings = append(warnings, "MCP_JWT_SECRET is set but MCP_AUTHORIZATION_SERVERS is empty: no OAuth access token can be accepted")
+		}
 	}
 	if c.Auth.AdminAPIKey == defaultAdminKey {
 		warnings = append(warnings, "ADMIN_API_KEY is the default shipped in docker-compose.yml: anyone who has seen the repository knows it")
