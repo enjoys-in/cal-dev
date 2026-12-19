@@ -21,6 +21,7 @@ import (
 	"github.com/enjoys-in/cal-dev/internal/feeds"
 	"github.com/enjoys-in/cal-dev/internal/jmap"
 	"github.com/enjoys-in/cal-dev/internal/jobs"
+	"github.com/enjoys-in/cal-dev/internal/mcpserver"
 	"github.com/enjoys-in/cal-dev/internal/middleware"
 	"github.com/enjoys-in/cal-dev/internal/realtime"
 	"github.com/enjoys-in/cal-dev/internal/response"
@@ -30,6 +31,7 @@ import (
 	"github.com/enjoys-in/cal-dev/internal/store"
 	extsync "github.com/enjoys-in/cal-dev/internal/sync"
 	"github.com/gofiber/fiber/v2"
+	"github.com/gofiber/fiber/v2/middleware/adaptor"
 	"github.com/gofiber/fiber/v2/middleware/compress"
 	"github.com/gofiber/fiber/v2/middleware/recover"
 )
@@ -355,6 +357,31 @@ func main() {
 	apiKeyGroup.Get("/", listOwnAPIKeysHandler(db))
 	apiKeyGroup.Post("/", createOwnAPIKeyHandler(db))
 	apiKeyGroup.Delete("/:id", revokeOwnAPIKeyHandler(db))
+
+	// ============================================================
+	// MCP — AI clients (Claude, ChatGPT, IDEs) on the calendar, with the account's Airsend JWT
+	// ============================================================
+	if cfg.MCP.Enabled {
+		app.All(mcpserver.Path, adaptor.HTTPHandler(mcpserver.Handler(mcpserver.Options{
+			PublicURL: baseURL,
+			Verify:    mcpserver.Verifier(authSvc),
+			JMAP:      jmapHandler,
+			Version:   cfg.App.Version,
+		})))
+		// RFC 9728 protected-resource metadata; the root path is for clients that probe it first.
+		resourceMeta := mcpserver.ResourceMetadata(baseURL, cfg.MCP.AuthorizationServers)
+		serveResourceMeta := func(c *fiber.Ctx) error {
+			c.Set("Cache-Control", "public, max-age=3600")
+			return c.JSON(resourceMeta)
+		}
+		app.Get(mcpserver.MetadataPath, serveResourceMeta)
+		app.Get("/.well-known/oauth-protected-resource", serveResourceMeta)
+		if len(cfg.MCP.AuthorizationServers) == 0 {
+			log.Printf("MCP: %s%s (no MCP_AUTHORIZATION_SERVERS: clients need a token configured directly)", baseURL, mcpserver.Path)
+		} else {
+			log.Printf("MCP: %s%s, authorization servers %v", baseURL, mcpserver.Path, cfg.MCP.AuthorizationServers)
+		}
+	}
 
 	adminGroup := app.Group("/api/admin", middleware.APIKeyAuth(cfg.Auth.AdminAPIKey))
 	adminGroup.Post("/users", createUserHandler(db, false))

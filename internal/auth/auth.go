@@ -322,6 +322,9 @@ func (s *Service) ValidateToken(tokenString string) (*Claims, error) {
 	if iss, _ := mc.GetIssuer(); iss != "" {
 		claims.Issuer = iss
 	}
+	if exp, _ := mc.GetExpirationTime(); exp != nil {
+		claims.ExpiresAt = exp
+	}
 
 	// Populate UserID from Subject if not set in custom claim
 	if claims.UserID == "" && claims.Subject != "" {

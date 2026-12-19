@@ -21,6 +21,19 @@ type Config struct {
 	Worker   WorkerConfig
 	Sharing  SharingConfig
 	Airsend  AirsendConfig
+	MCP      MCPConfig
+}
+
+// MCPConfig controls the Model Context Protocol endpoint (/mcp), which lets AI clients use the
+// calendar with the account's Airsend JWT (the same token as JMAP).
+type MCPConfig struct {
+	// Enabled serves /mcp and its OAuth protected-resource metadata (MCP_ENABLED, default true).
+	Enabled bool
+	// AuthorizationServers are the OAuth authorization server issuer URLs advertised in the
+	// protected-resource metadata (RFC 9728), comma-separated in MCP_AUTHORIZATION_SERVERS —
+	// airsend-api, which issues the Airsend JWTs. Empty: none advertised; clients must then be
+	// given a token directly (Authorization: Bearer <jwt>).
+	AuthorizationServers []string
 }
 
 // AirsendConfig is the airsend-api internal route that sends calendar emails of internal
@@ -215,6 +228,10 @@ func Load() *Config {
 			Secret:      envStr("AIRSEND_INTERNAL_SECRET", ""),
 			Timeout:     envDuration("AIRSEND_INTERNAL_TIMEOUT", 10*time.Second),
 		},
+		MCP: MCPConfig{
+			Enabled:              envBool("MCP_ENABLED", true),
+			AuthorizationServers: envList("MCP_AUTHORIZATION_SERVERS"),
+		},
 		Worker: WorkerConfig{
 			Concurrency:     envInt("WORKER_CONCURRENCY", 4),
 			QueuePrefix:     envStr("WORKER_QUEUE_PREFIX", "caldev:jobs"),
@@ -287,6 +304,17 @@ func envStr(key, fallback string) string {
 		return v
 	}
 	return fallback
+}
+
+// envList reads a comma-separated list, dropping blank entries and trailing slashes.
+func envList(key string) []string {
+	var out []string
+	for _, v := range strings.Split(os.Getenv(key), ",") {
+		if v = strings.TrimRight(strings.TrimSpace(v), "/"); v != "" {
+			out = append(out, v)
+		}
+	}
+	return out
 }
 
 func envInt(key string, fallback int) int {

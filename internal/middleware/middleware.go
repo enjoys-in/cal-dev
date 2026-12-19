@@ -409,6 +409,8 @@ func AppHeaders(appCfg *config.AppConfig) fiber.Handler {
 		if path == "/health" || strings.HasPrefix(path, "/.well-known/") ||
 			strings.HasPrefix(path, "/dav/") || strings.HasPrefix(path, "/feeds/") ||
 			path == "/jmap/eventsource" ||
+			path == "/mcp" || // MCP clients send only their bearer token
+
 			path == "/api/public/rsvp" || path == "/api/public/ics" || // opened from an email by people outside the app
 			strings.HasPrefix(path, "/api/calendar/onboard") ||
 			strings.HasPrefix(path, "/api/users/onboard") ||

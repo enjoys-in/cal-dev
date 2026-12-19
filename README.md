@@ -104,6 +104,7 @@ cal-dev/
 │   ├── feeds/handler.go         # ICS feed endpoints for Outlook/Google/Apple
 │   ├── ics/ics.go               # RFC 5545 ICS parser & generator
 │   ├── jmap/handler.go          # JMAP session + API handlers
+│   ├── mcpserver/               # MCP endpoint (/mcp): bearer auth + calendar tools over JMAP
 │   ├── jobs/
 │   │   ├── queue.go             # Valkey-backed job queue (LPUSH/BRPOP)
 │   │   └── worker.go            # Worker pool with 1h maintenance sweep & retry
@@ -220,6 +221,8 @@ All configuration via environment variables. See `.env.example` for the full lis
 | `ALLOW_INSECURE_DEFAULTS` | `false` | Local development only: turn the startup security errors into warnings |
 | `AVAILABILITY_ORG_VISIBLE` | `false` | Let users with the same non-empty `mail_accounts.tenant_name` see each other's free/busy without an explicit share. Only enable if `tenant_name` really identifies an organisation |
 | `SSE_HEARTBEAT_SECONDS` | `20` | Keep-alive interval for `/jmap/eventsource` |
+| `MCP_ENABLED` | `true` | Serve the MCP endpoint `/mcp` and its OAuth protected-resource metadata |
+| `MCP_AUTHORIZATION_SERVERS` | — | Comma-separated OAuth authorization server issuer URLs advertised to MCP clients (airsend-api). Empty: clients need a token configured directly |
 | `AUTH_BASIC_ENABLED` | `true` | Enable Basic Auth (email + app password); `false` makes `/dav` and `/feeds` refuse Basic credentials |
 | `WORKER_CONCURRENCY` | `4` | Background job worker threads (values below 1 become 1) |
 | `WORKER_RETRY_MAX` | `3` | Max retry attempts for failed jobs |
@@ -286,6 +289,26 @@ GET    /api/subscriptions/:id       → Get subscription detail
 PUT    /api/subscriptions/:id       → Update subscription
 DELETE /api/subscriptions/:id       → Delete subscription (?delete_calendar=true)
 POST   /api/subscriptions/:id/sync  → Trigger immediate sync
+```
+
+### MCP (AI clients)
+```
+POST /mcp                                        → MCP streamable HTTP (stateless, JSON responses)
+GET  /.well-known/oauth-protected-resource/mcp   → RFC 9728 protected-resource metadata (public)
+```
+Lets AI clients (Claude, ChatGPT, IDE agents) read and manage the signed-in user's calendar. Authenticate with the
+same Airsend JWT as JMAP (`Authorization: Bearer <jwt>`, issued by airsend-api). Without a valid token the answer is
+`401` with `WWW-Authenticate: Bearer resource_metadata="<CALDEV_PUBLIC_URL>/.well-known/oauth-protected-resource/mcp"`,
+whose `authorization_servers` come from `MCP_AUTHORIZATION_SERVERS`.
+
+Tools: `get_current_user`, `list_calendars`, `list_events`, `get_event`, `create_event`, `update_event`,
+`delete_event`, `get_availability`. They run through the JMAP methods, so invitations, updates and cancellations are
+emailed to attendees exactly as from the app. To add a tool, write a `ToolFunc` and register it with `addTool` in
+`internal/mcpserver/calendar.go`: the input/output JSON schemas come from the Go structs.
+
+Connect a client with a token directly (until OAuth is wired), e.g. Claude Code:
+```
+claude mcp add --transport http airsend-calendar https://calender.airsend.in/mcp --header "Authorization: Bearer <jwt>"
 ```
 
 ### Recurring Events & Exceptions
