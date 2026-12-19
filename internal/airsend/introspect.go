@@ -13,6 +13,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/enjoys-in/cal-dev/internal/version"
 )
 
 // MCPKey is airsend-api's answer about a personal MCP API key ("as_mcp_...").
@@ -56,7 +58,7 @@ func (c *Client) IntrospectMCPKey(ctx context.Context, url, key, resource string
 	req.Header.Set("Authorization", "Bearer "+c.token)
 	req.Header.Set("X-Caldev-Timestamp", ts)
 	req.Header.Set("X-Caldev-Signature", hex.EncodeToString(mac.Sum(nil)))
-	req.Header.Set("User-Agent", "CalDev/1.0")
+	req.Header.Set("User-Agent", version.UserAgent)
 
 	resp, err := c.http.Do(req)
 	if err != nil {

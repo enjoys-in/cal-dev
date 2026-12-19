@@ -30,6 +30,7 @@ import (
 	"github.com/enjoys-in/cal-dev/internal/smtp"
 	"github.com/enjoys-in/cal-dev/internal/store"
 	extsync "github.com/enjoys-in/cal-dev/internal/sync"
+	"github.com/enjoys-in/cal-dev/internal/version"
 	"github.com/gofiber/fiber/v2"
 	"github.com/gofiber/fiber/v2/middleware/adaptor"
 	"github.com/gofiber/fiber/v2/middleware/compress"
@@ -57,7 +58,7 @@ func main() {
 			log.Fatalf("refusing to start with insecure configuration (%d problem(s) above)", len(fatal))
 		}
 	}
-	log.Printf("Starting CalDAV+JMAP server on %s", cfg.Server.Addr())
+	log.Printf("Starting CalDev %s (CalDAV+JMAP+MCP) on %s", version.Version, cfg.Server.Addr())
 
 	// Connect to database
 	db, err := store.New(&cfg.Database)
@@ -165,7 +166,7 @@ func main() {
 
 	// Create Fiber app with WebDAV method support
 	app := fiber.New(fiber.Config{
-		ServerHeader:          "CalDev/1.0",
+		ServerHeader:          version.UserAgent,
 		ReadTimeout:           cfg.Server.ReadTimeout,
 		WriteTimeout:          cfg.Server.WriteTimeout,
 		IdleTimeout:           cfg.Server.IdleTimeout,
@@ -204,6 +205,7 @@ func main() {
 		return response.Success(c, "service is healthy", fiber.Map{
 			"status":  "ok",
 			"service": "caldev",
+			"version": version.Version,
 			"time":    time.Now().UTC().Format(time.RFC3339),
 		})
 	})
@@ -393,7 +395,7 @@ func main() {
 			PublicURL: baseURL,
 			Verify:    mcpserver.Verifier(verifierCfg),
 			JMAP:      jmapHandler,
-			Version:   cfg.App.Version,
+			Version:   version.Version,
 		})))
 		// RFC 9728 protected-resource metadata; the root path is for clients that probe it first.
 		resourceMeta := mcpserver.ResourceMetadata(baseURL, cfg.MCP.AuthorizationServers)

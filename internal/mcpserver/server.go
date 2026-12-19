@@ -46,7 +46,7 @@ type Options struct {
 	Verify mcpauth.TokenVerifier
 	// JMAP runs the tools' calendar operations.
 	JMAP JMAP
-	// Version is reported to clients as the server version.
+	// Version is reported to clients as the server version (version.Version).
 	Version string
 }
 

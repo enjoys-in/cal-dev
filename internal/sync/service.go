@@ -18,6 +18,7 @@ import (
 	"github.com/enjoys-in/cal-dev/internal/jobs"
 	"github.com/enjoys-in/cal-dev/internal/models"
 	"github.com/enjoys-in/cal-dev/internal/store"
+	"github.com/enjoys-in/cal-dev/internal/version"
 	"github.com/google/uuid"
 )
 
@@ -29,7 +30,7 @@ const (
 	FetchTimeout = 30 * time.Second
 
 	// UserAgent sent when fetching feeds.
-	UserAgent = "CalDev/1.0 (ICS Sync)"
+	UserAgent = version.UserAgent + " (ICS Sync)"
 )
 
 // Service handles syncing external calendar subscriptions.

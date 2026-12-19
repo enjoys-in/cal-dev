@@ -24,6 +24,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/enjoys-in/cal-dev/internal/version"
 )
 
 // Client sends signed requests to airsend-api.
@@ -155,7 +157,7 @@ func (c *Client) SendCalendarMail(ctx context.Context, mail *CalendarMail) error
 	req.Header.Set("X-Caldev-Timestamp", ts)
 	req.Header.Set("X-Caldev-Signature", hex.EncodeToString(mac.Sum(nil)))
 	req.Header.Set("X-Caldev-Message-Id", mail.MessageID)
-	req.Header.Set("User-Agent", "CalDev/1.0")
+	req.Header.Set("User-Agent", version.UserAgent)
 
 	resp, err := c.http.Do(req)
 	if err != nil {
