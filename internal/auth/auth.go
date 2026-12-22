@@ -2,11 +2,13 @@ package auth
 
 import (
 	"context"
+	"crypto/rand"
 	"crypto/sha256"
 	"crypto/subtle"
 	"encoding/base64"
 	"errors"
 	"fmt"
+	"math/big"
 	"strconv"
 	"strings"
 	"sync"
@@ -64,7 +66,7 @@ type basicEntry struct {
 }
 
 const (
-	basicCacheTTL = 5 * time.Minute  // a revoked app password keeps working at most this long
+	basicCacheTTL = 5 * time.Minute  // a cached login is re-checked after this; ForgetAppPassword ends it at once
 	basicCacheMax = 10000            // entries; the cache is reset beyond this
 	touchInterval = 10 * time.Minute // last_used_at is written at most this often per password
 
@@ -246,6 +248,59 @@ func HashPassword(password string) (string, error) {
 func CheckPassword(password, hash string) bool {
 	err := bcrypt.CompareHashAndPassword([]byte(hash), []byte(password))
 	return err == nil
+}
+
+// App password rules: a generated one is 16 random lowercase letters in groups of four
+// (about 75 bits), and one a person chooses needs at least AppPasswordMinLength characters.
+// bcrypt reads only the first 72 bytes, so longer passwords are refused rather than truncated.
+const (
+	AppPasswordMinLength = 8
+	AppPasswordMaxLength = 72
+	appPasswordGroups    = 4
+	appPasswordGroupLen  = 4
+)
+
+// ErrAppPasswordLength: a chosen app password is shorter than AppPasswordMinLength or longer
+// than AppPasswordMaxLength bytes.
+var ErrAppPasswordLength = fmt.Errorf("app password must be %d to %d characters", AppPasswordMinLength, AppPasswordMaxLength)
+
+// GenerateAppPassword returns a new random app password such as "abcd-efgh-ijkl-mnop".
+func GenerateAppPassword() (string, error) {
+	const letters = "abcdefghijklmnopqrstuvwxyz"
+	raw := make([]byte, appPasswordGroups*appPasswordGroupLen)
+	for i := range raw {
+		n, err := rand.Int(rand.Reader, big.NewInt(int64(len(letters))))
+		if err != nil {
+			return "", err
+		}
+		raw[i] = letters[n.Int64()]
+	}
+	groups := make([]string, appPasswordGroups)
+	for g := range groups {
+		groups[g] = string(raw[g*appPasswordGroupLen : (g+1)*appPasswordGroupLen])
+	}
+	return strings.Join(groups, "-"), nil
+}
+
+// CheckAppPasswordChoice validates an app password a person typed.
+func CheckAppPasswordChoice(password string) error {
+	if strings.TrimSpace(password) == "" || len([]rune(password)) < AppPasswordMinLength || len(password) > AppPasswordMaxLength {
+		return ErrAppPasswordLength
+	}
+	return nil
+}
+
+// ForgetAppPassword drops cached logins made with the app password id, so a revoked or changed
+// app password stops working at once instead of after basicCacheTTL.
+func (s *Service) ForgetAppPassword(id string) {
+	s.basicMu.Lock()
+	defer s.basicMu.Unlock()
+	for key, e := range s.basicCache {
+		if e.appPassID == id {
+			delete(s.basicCache, key)
+		}
+	}
+	delete(s.touched, id)
 }
 
 // GenerateToken creates a JWT token using the shared secret and issuer.

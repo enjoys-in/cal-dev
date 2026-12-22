@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"strconv"
 	"strings"
@@ -141,10 +142,39 @@ func (s *Store) DeleteAppPassword(ctx context.Context, id string) error {
 	return err
 }
 
-func (s *Store) DeleteAppPasswordForUser(ctx context.Context, userID int, id string) error {
+// DeleteAppPasswordForUser revokes one of the user's app passwords. found is false when the user
+// has no app password with that id.
+func (s *Store) DeleteAppPasswordForUser(ctx context.Context, userID int, id string) (found bool, err error) {
 	query := `DELETE FROM app_passwords WHERE user_id = $1 AND id = $2`
-	_, err := s.db.ExecContext(ctx, query, userID, id)
-	return err
+	res, err := s.db.ExecContext(ctx, query, userID, id)
+	if err != nil {
+		return false, err
+	}
+	n, err := res.RowsAffected()
+	return n > 0, err
+}
+
+// UpdateAppPasswordForUser changes the label and/or the password hash of one of the user's app
+// passwords; a nil argument keeps that value. A new hash also clears last_used_at, since the old
+// password's use says nothing about the new one. Returns nil (no error) when the user has no app
+// password with that id.
+func (s *Store) UpdateAppPasswordForUser(ctx context.Context, userID int, id string, label, passwordHash *string) (*models.AppPassword, error) {
+	query := `UPDATE app_passwords SET
+			label = COALESCE($3::text, label),
+			password_hash = COALESCE($4::text, password_hash),
+			last_used_at = CASE WHEN $4::text IS NULL THEN last_used_at ELSE NULL END
+		WHERE user_id = $1 AND id = $2
+		RETURNING id, user_id, label, password_hash, scopes, last_used_at, created_at`
+	ap := &models.AppPassword{}
+	err := s.db.QueryRowContext(ctx, query, userID, id, label, passwordHash).Scan(&ap.ID, &ap.UserID,
+		&ap.Label, &ap.PasswordHash, pq.Array(&ap.Scopes), &ap.LastUsedAt, &ap.CreatedAt)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	return ap, nil
 }
 
 // AppPasswordInput is used by the API handler for creating app passwords.
@@ -153,17 +183,18 @@ type AppPasswordInput struct {
 	UserID       int
 	Label        string
 	PasswordHash string
+	CreatedAt    time.Time
 }
 
-// CreateAppPasswordFromInput creates an app password from API input.
+// CreateAppPasswordFromInput creates an app password from API input, filling in its ID and
+// creation time.
 func (s *Store) CreateAppPasswordFromInput(ctx context.Context, ap *AppPasswordInput) error {
 	ap.ID = uuid.New().String()
 	query := `INSERT INTO app_passwords (id, user_id, label, password_hash)
 		VALUES ($1, $2, $3, $4) RETURNING created_at`
-	var createdAt time.Time
 	return s.db.QueryRowContext(ctx, query,
 		ap.ID, ap.UserID, ap.Label, ap.PasswordHash).
-		Scan(&createdAt)
+		Scan(&ap.CreatedAt)
 }
 
 // ============================================================

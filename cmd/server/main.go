@@ -316,8 +316,7 @@ func main() {
 	// App Password Management (authenticated)
 	// ============================================================
 	appPwGroup := app.Group("/api/app-passwords", middleware.JMAPAuth(authSvc, db))
-	appPwGroup.Post("/", createAppPasswordHandler(db))
-	appPwGroup.Delete("/:id", deleteAppPasswordHandler(db))
+	registerAppPasswordRoutes(appPwGroup, db, authSvc) // list, create, update, revoke (apppasswords.go)
 
 	// ============================================================
 	// Scheduling — Inbound iMIP (RSVP replies) & User RSVP
@@ -523,59 +522,6 @@ func handleDAVMethod(h *caldav.Handler) fiber.Handler {
 		default:
 			return c.Status(405).SendString("Method Not Allowed")
 		}
-	}
-}
-
-// createAppPasswordHandler creates a new app password for CalDAV Basic Auth.
-func createAppPasswordHandler(db *store.Store) fiber.Handler {
-	return func(c *fiber.Ctx) error {
-		userID := c.Locals("user_id").(int)
-
-		var req struct {
-			Label    string `json:"label"`
-			Password string `json:"password"`
-		}
-		if err := c.BodyParser(&req); err != nil {
-			return response.Error(c, 400, "invalid request")
-		}
-		if req.Password == "" {
-			return response.Error(c, 400, "password required")
-		}
-
-		hash, err := auth.HashPassword(req.Password)
-		if err != nil {
-			return response.Error(c, 500, "password hash failed")
-		}
-
-		ap := &store.AppPasswordInput{
-			UserID:       userID,
-			Label:        req.Label,
-			PasswordHash: hash,
-		}
-
-		if err := db.CreateAppPasswordFromInput(c.UserContext(), ap); err != nil {
-			return response.Error(c, 500, "create failed", err.Error())
-		}
-
-		return response.Created(c, "App password created. Use your email + this password for CalDAV Basic Auth.", fiber.Map{
-			"id":    ap.ID,
-			"label": ap.Label,
-		})
-	}
-}
-
-// deleteAppPasswordHandler deletes an app password scoped to user.
-func deleteAppPasswordHandler(db *store.Store) fiber.Handler {
-	return func(c *fiber.Ctx) error {
-		userID, _ := c.Locals("user_id").(int)
-		if userID == 0 {
-			return response.Error(c, 401, "unauthorized")
-		}
-		id := c.Params("id")
-		if err := db.DeleteAppPasswordForUser(c.UserContext(), userID, id); err != nil {
-			return response.Error(c, 500, "delete failed")
-		}
-		return c.SendStatus(204)
 	}
 }
 

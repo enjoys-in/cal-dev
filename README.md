@@ -261,8 +261,10 @@ POST /jmap/api        → Method calls (CalendarEvent/*, Calendar/*)
 
 ### App Passwords
 ```
-POST   /api/app-passwords/     → Create app password
-DELETE /api/app-passwords/:id  → Delete app password
+GET    /api/app-passwords/     → List app passwords
+POST   /api/app-passwords/     → Create app password (generated or chosen)
+PATCH  /api/app-passwords/:id  → Rename or change password
+DELETE /api/app-passwords/:id  → Revoke app password
 ```
 
 ### User Onboarding

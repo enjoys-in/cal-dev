@@ -57,33 +57,97 @@ No authentication required.
 
 Auth: **JWT** (`Authorization: Bearer` header or `access_token` cookie)
 
+A person lists, creates, renames, changes and revokes the passwords their CalDAV clients
+(Apple Calendar, Thunderbird, AirSend Mail desktop) sign in with. Each app password belongs to
+one user; another user's ID answers `404`. Hashes are never returned. A password appears in a
+response only when the server generated it, and only in that one response.
+
+Generated passwords are 16 random lowercase letters in groups of four (`abcd-efgh-ijkl-mnop`).
+A password a person chooses must be 8 to 72 characters.
+
+### `GET /api/app-passwords/`
+The user's app passwords, newest first.
+
+**Response (200):**
+```json
+{
+  "success": true,
+  "message": "App passwords",
+  "result": [
+    {
+      "id": "uuid",
+      "label": "MacBook Calendar",
+      "scopes": ["caldav", "jmap"],
+      "created_at": "2026-12-23T10:00:00Z",
+      "last_used_at": "2026-12-23T11:30:00Z"
+    }
+  ]
+}
+```
+`last_used_at` is `null` until the password is used, and is updated at most every 10 minutes.
+
 ### `POST /api/app-passwords/`
-Create an app password for CalDAV/ICS Basic Auth.
+Create an app password. Leave out `password` to have the server generate one (recommended).
 
 **Request:**
 ```json
-{
-  "label": "MacBook Calendar",
-  "password": "my-app-password"
-}
+{ "label": "MacBook Calendar" }
 ```
+or, with a chosen password:
+```json
+{ "label": "MacBook Calendar", "password": "my-app-password" }
+```
+An empty `label` becomes `"App password"`.
 
 **Response (201):**
 ```json
 {
-  "id": "uuid",
-  "label": "MacBook Calendar",
-  "message": "App password created. Use your email + this password for CalDAV Basic Auth."
+  "success": true,
+  "message": "App password created. Use your email and this password to sign in to CalDAV.",
+  "result": {
+    "id": "uuid",
+    "label": "MacBook Calendar",
+    "scopes": [],
+    "created_at": "2026-12-23T10:00:00Z",
+    "last_used_at": null,
+    "password": "abcd-efgh-ijkl-mnop"
+  }
 }
 ```
+`password` is present only when the server generated it. Show it to the person once: it
+cannot be read again.
 
-**Errors:**
-- `400` — `{"error": "password required"}`
+**Errors:** `400` when the chosen password is not 8 to 72 characters or the label is longer
+than 256 characters.
+
+### `PATCH /api/app-passwords/:id`
+Rename an app password, or change its password. Send any of:
+
+| Field | Effect |
+|---|---|
+| `label` | New name (not empty, at most 256 characters). |
+| `password` | Set a chosen new password (8 to 72 characters). |
+| `generate: true` | Set a new generated password; the response returns it once. |
+
+`password` and `generate` can't be combined. Changing the password signs out every client
+using the old one at once and resets `last_used_at`.
+
+**Request:**
+```json
+{ "generate": true }
+```
+
+**Response (200):** the updated app password, as in `GET`, plus `password` when generated.
+
+**Errors:** `400` for an empty or invalid request, `404` when the user has no app password
+with that ID.
 
 ### `DELETE /api/app-passwords/:id`
-Delete an app password.
+Revoke an app password. Clients using it are signed out at once.
 
 **Response:** `204 No Content`
+
+**Errors:** `404` when the user has no app password with that ID.
 
 ---
 
@@ -643,8 +707,10 @@ All JSON field names match these models exactly.
 | `GET` | `/feeds/{tenant}/{user}/` | Basic/JWT | ICS feed index (JSON) |
 | `GET` | `/feeds/{tenant}/{user}/{cal}.ics` | Basic/JWT | Single calendar ICS feed |
 | `GET` | `/feeds/{tenant}/{user}/all.ics` | Basic/JWT | Merged ICS feed |
-| `POST` | `/api/app-passwords/` | JWT | Create app password |
-| `DELETE` | `/api/app-passwords/:id` | JWT | Delete app password |
+| `GET` | `/api/app-passwords/` | JWT | List app passwords |
+| `POST` | `/api/app-passwords/` | JWT | Create app password (generated or chosen) |
+| `PATCH` | `/api/app-passwords/:id` | JWT | Rename or change password |
+| `DELETE` | `/api/app-passwords/:id` | JWT | Revoke app password |
 | `GET` | `/api/subscriptions/` | JWT | List subscriptions |
 | `POST` | `/api/subscriptions/` | JWT | Create subscription |
 | `GET` | `/api/subscriptions/:id` | JWT | Get subscription |

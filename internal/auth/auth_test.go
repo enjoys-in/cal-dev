@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"strconv"
+	"strings"
 	"testing"
 	"time"
 
@@ -160,5 +161,54 @@ func TestUserCache(t *testing.T) {
 	s.userMu.Unlock()
 	if _, ok := s.cachedUser("bob@x.com"); ok {
 		t.Fatal("expired entry returned")
+	}
+}
+
+func TestGenerateAppPassword(t *testing.T) {
+	seen := map[string]bool{}
+	for i := 0; i < 50; i++ {
+		p, err := GenerateAppPassword()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(p) != 19 || strings.Count(p, "-") != 3 || strings.Trim(p, "abcdefghijklmnopqrstuvwxyz-") != "" {
+			t.Fatalf("unexpected app password %q", p)
+		}
+		if CheckAppPasswordChoice(p) != nil {
+			t.Fatalf("a generated password must pass the chosen-password rules: %q", p)
+		}
+		if seen[p] {
+			t.Fatalf("duplicate app password %q", p)
+		}
+		seen[p] = true
+	}
+}
+
+func TestCheckAppPasswordChoice(t *testing.T) {
+	for _, bad := range []string{"", "        ", "short", strings.Repeat("x", AppPasswordMaxLength+1)} {
+		if CheckAppPasswordChoice(bad) == nil {
+			t.Errorf("%q must be refused", bad)
+		}
+	}
+	for _, good := range []string{"12345678", "long-enough-1", strings.Repeat("x", AppPasswordMaxLength)} {
+		if err := CheckAppPasswordChoice(good); err != nil {
+			t.Errorf("%q refused: %v", good, err)
+		}
+	}
+}
+
+func TestForgetAppPasswordEndsCachedLogins(t *testing.T) {
+	s := svc(true)
+	later := time.Now().Add(time.Minute)
+	revoked, other := basicKey("a@x.com", "old"), basicKey("a@x.com", "other")
+	s.rememberBasic(revoked, basicEntry{userID: 7, appPassID: "ap-1", expires: later})
+	s.rememberBasic(other, basicEntry{userID: 7, appPassID: "ap-2", expires: later})
+
+	s.ForgetAppPassword("ap-1")
+	if _, ok := s.cachedBasic(revoked); ok {
+		t.Fatal("a revoked app password's cached login must end at once")
+	}
+	if _, ok := s.cachedBasic(other); !ok {
+		t.Fatal("other app passwords' logins must stay cached")
 	}
 }
