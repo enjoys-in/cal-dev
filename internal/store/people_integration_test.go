@@ -97,7 +97,8 @@ INSERT INTO caldev.mail_accounts (id, name, email, tenant_name, status) VALUES
 	eq("everyone", emails("", 10), []string{"real_1@acme.com", "annie@acme.com", "bob@acme.com", "jo@acme.com"})
 	eq("email prefix", emails("bo", 10), []string{"bob@acme.com"})
 	eq("part of the name", emails("fox", 10), []string{"jo@acme.com"})
-	eq("case", emails("ANN", 10), []string{"annie@acme.com"})
+	eq("case", emails("ANNIE", 10), []string{"annie@acme.com"})
+	eq("name substring", emails("ann", 10), []string{"annie@acme.com", "jo@acme.com"}) // Jo-ann-a
 	eq("other organisation hidden", emails("eve", 10), nil)
 	eq("suspended hidden", emails("dave", 10), nil)
 	eq("wildcards are literal", emails("%", 10), []string{"real_1@acme.com"})
