@@ -100,6 +100,7 @@ CREATE TABLE IF NOT EXISTS calendars (
     sort_order      INT NOT NULL DEFAULT 0,
     ctag            VARCHAR(128) NOT NULL DEFAULT '',
     sync_token      VARCHAR(256) NOT NULL DEFAULT '',
+    initial_sync_token VARCHAR(256) NOT NULL DEFAULT '', -- creation token, valid as "from the beginning"
     is_default      BOOLEAN NOT NULL DEFAULT FALSE,
     is_visible      BOOLEAN NOT NULL DEFAULT TRUE,
     is_readonly     BOOLEAN NOT NULL DEFAULT FALSE,

@@ -208,8 +208,8 @@ func (s *Store) CreateCalendar(ctx context.Context, c *models.Calendar) error {
 func createCalendar(ctx context.Context, q queryRower, c *models.Calendar) error {
 	query := `INSERT INTO calendars 
 		(id, tenant_id, user_id, name, description, color, timezone, sort_order, ctag, sync_token,
-		 is_default, is_visible, is_readonly, supported_components, max_resource_size, properties)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16)
+		 initial_sync_token, is_default, is_visible, is_readonly, supported_components, max_resource_size, properties)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $10, $11, $12, $13, $14, $15, $16)
 		RETURNING created_at, updated_at`
 	return q.QueryRowContext(ctx, query,
 		c.ID, c.TenantID, c.UserID, c.Name, c.Description, c.Color, c.Timezone,
@@ -709,18 +709,19 @@ func (s *Store) CopyEvent(ctx context.Context, tenantID int, srcCalendarID, uid,
 // Sync Token Operations
 // ============================================================
 
-// GetSyncChanges returns the calendar's changes logged after syncToken; an empty token means the
-// whole log. A non-empty token this calendar never issued returns sql.ErrNoRows (CalDAV answers
+// GetSyncChanges returns the calendar's changes logged after syncToken; an empty token, or the
+// calendar's creation token, means the whole log. A non-empty token this calendar never issued returns sql.ErrNoRows (CalDAV answers
 // it with DAV:valid-sync-token) instead of silently falling back to the whole log.
 func (s *Store) GetSyncChanges(ctx context.Context, tenantID int, calendarID, syncToken string) ([]*models.SyncChange, error) {
 	var since sql.NullInt64
 	since.Valid = syncToken == ""
 	if syncToken != "" {
-		// The token is either in the change log, or it is the calendar's current token and nothing
-		// was logged yet (a new calendar).
+		// The token is either in the change log, or it is the calendar's current token with nothing
+		// logged yet, or its creation token (initial_sync_token): both mean from the beginning.
 		err := s.db.QueryRowContext(ctx, `SELECT COALESCE(
 			(SELECT id FROM sync_changes WHERE tenant_id = $1 AND calendar_id = $2 AND sync_token = $3 LIMIT 1),
-			(SELECT 0 FROM calendars WHERE tenant_id = $1 AND id = $2 AND sync_token = $3))`,
+			(SELECT 0 FROM calendars WHERE tenant_id = $1 AND id = $2
+				AND (sync_token = $3 OR initial_sync_token = $3)))`,
 			tenantID, calendarID, syncToken).Scan(&since)
 		if err != nil {
 			return nil, err

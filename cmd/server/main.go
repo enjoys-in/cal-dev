@@ -89,6 +89,7 @@ func main() {
 		"migrations/009_drop_table_prefix.sql",
 		"migrations/010_caldev_mail_accounts.sql",
 		"migrations/011_sync_token_prefix.sql",
+		"migrations/012_initial_sync_token.sql",
 	}
 	// The original layout: schema/full_init.sql already contains what these built. A database
 	// created from that file (no migration history) skips them; 009 onward still run, which is

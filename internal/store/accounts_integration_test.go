@@ -281,7 +281,7 @@ func TestFullInitThenServerStartup(t *testing.T) {
 		"migrations/004_reminders.sql", "migrations/005_calendar_byo_smtp.sql", "migrations/006_change_log_fixes.sql",
 		"migrations/007_onboarding_api_keys.sql", "migrations/008_mail_accounts_email_lower.sql",
 		"migrations/009_drop_table_prefix.sql", "migrations/010_caldev_mail_accounts.sql",
-		"migrations/011_sync_token_prefix.sql",
+		"migrations/011_sync_token_prefix.sql", "migrations/012_initial_sync_token.sql",
 	}
 	read := func(f string) ([]byte, error) { return os.ReadFile(filepath.Join("..", "..", f)) }
 	quiet := func(string, ...any) {}
@@ -357,8 +357,8 @@ func TestFullInitThenServerStartup(t *testing.T) {
 	}
 	var recorded int
 	s.db.QueryRow(`SELECT count(*) FROM schema_migrations`).Scan(&recorded)
-	if recorded != 11 {
-		t.Fatalf("migrations recorded = %d, want 11 (8 baseline + 009 + 010 + 011)", recorded)
+	if recorded != 12 {
+		t.Fatalf("migrations recorded = %d, want 12 (8 baseline + 009..012)", recorded)
 	}
 	mustExec(t, plain, `INSERT INTO caldev.calendars (id, tenant_id, user_id, name) VALUES ('33333333-3333-3333-3333-333333333333', 1, 1, 'c')`)
 	before := countChanges(t, plain)
