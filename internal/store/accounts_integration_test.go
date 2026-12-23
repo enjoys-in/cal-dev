@@ -357,8 +357,8 @@ func TestFullInitThenServerStartup(t *testing.T) {
 	}
 	var recorded int
 	s.db.QueryRow(`SELECT count(*) FROM schema_migrations`).Scan(&recorded)
-	if recorded != 10 {
-		t.Fatalf("migrations recorded = %d, want 10 (8 baseline + 009 + 010)", recorded)
+	if recorded != 11 {
+		t.Fatalf("migrations recorded = %d, want 11 (8 baseline + 009 + 010 + 011)", recorded)
 	}
 	mustExec(t, plain, `INSERT INTO caldev.calendars (id, tenant_id, user_id, name) VALUES ('33333333-3333-3333-3333-333333333333', 1, 1, 'c')`)
 	before := countChanges(t, plain)

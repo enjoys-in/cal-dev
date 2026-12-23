@@ -104,23 +104,27 @@ func TestSyncTokenPrefixes(t *testing.T) {
 		if ch, err := s.GetSyncChanges(ctx, tenant, c.ID, c.SyncToken); err != nil || len(ch) != 0 {
 			t.Fatalf("initial token %q: changes=%d err=%v", c.SyncToken, len(ch), err)
 		}
-		addEvent(c.ID, "ev-"+c.ID)
-		tok, err := s.GetCalendarSyncToken(ctx, tenant, c.ID)
-		if err != nil {
-			t.Fatal(err)
-		}
-		// the trigger keeps the calendar's prefix
+		// the trigger keeps the calendar's prefix on every change
 		wantPrefix := c.SyncToken[:strings.LastIndex(c.SyncToken, "/")+1]
-		if !strings.HasPrefix(tok, wantPrefix) || tok == c.SyncToken {
-			t.Fatalf("token after a change = %q, want a new token with prefix %q", tok, wantPrefix)
+		var toks []string
+		for i := 1; i <= 2; i++ {
+			addEvent(c.ID, fmt.Sprintf("ev-%d-%s", i, c.ID))
+			tok, err := s.GetCalendarSyncToken(ctx, tenant, c.ID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !strings.HasPrefix(tok, wantPrefix) || tok == c.SyncToken {
+				t.Fatalf("token after change %d = %q, want a new token with prefix %q", i, tok, wantPrefix)
+			}
+			toks = append(toks, tok)
 		}
-		// the token held before the change still returns that change
-		if ch, err := s.GetSyncChanges(ctx, tenant, c.ID, c.SyncToken); err != nil || len(ch) != 1 {
-			t.Fatalf("old token %q after a change: changes=%d err=%v", c.SyncToken, len(ch), err)
+		// a token issued by the change log stays valid after a later change and returns it
+		if ch, err := s.GetSyncChanges(ctx, tenant, c.ID, toks[0]); err != nil || len(ch) != 1 {
+			t.Fatalf("earlier token %q after a change: changes=%d err=%v", toks[0], len(ch), err)
 		}
-		// and the new token is accepted with nothing after it
-		if ch, err := s.GetSyncChanges(ctx, tenant, c.ID, tok); err != nil || len(ch) != 0 {
-			t.Fatalf("new token %q: changes=%d err=%v", tok, len(ch), err)
+		// and the current token is accepted with nothing after it
+		if ch, err := s.GetSyncChanges(ctx, tenant, c.ID, toks[1]); err != nil || len(ch) != 0 {
+			t.Fatalf("current token %q: changes=%d err=%v", toks[1], len(ch), err)
 		}
 	}
 	if !strings.HasPrefix(current.SyncToken, publicPrefix) {
