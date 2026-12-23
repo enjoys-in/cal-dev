@@ -29,12 +29,16 @@ type Handler struct {
 	store      *store.Store
 	scheduling *scheduling.Service
 	avail      *availability.Service
+	baseURL    string // public base URL, the prefix of new calendars' sync tokens
 }
 
 // NewHandler creates a new CalDAV handler.
 func NewHandler(s *store.Store, sched *scheduling.Service) *Handler {
 	return &Handler{store: s, scheduling: sched}
 }
+
+// SetPublicURL sets the public base URL (CALDEV_PUBLIC_URL) used in new calendars' sync tokens.
+func (h *Handler) SetPublicURL(baseURL string) { h.baseURL = baseURL }
 
 // ============================================================
 // OPTIONS — Capability Discovery (RFC 4918 §9.1)
@@ -713,7 +717,7 @@ func (h *Handler) Mkcalendar(c *fiber.Ctx) error {
 		Color:               "#0078D4",
 		Timezone:            "UTC",
 		CTag:                ics.GenerateETag(uuid.New().String()),
-		SyncToken:           "http://cal.example.com/sync/" + uuid.New().String(),
+		SyncToken:           models.NewSyncToken(h.baseURL),
 		IsDefault:           false,
 		IsVisible:           true,
 		IsReadOnly:          false,

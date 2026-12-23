@@ -988,7 +988,7 @@ func (h *Handler) calendarSet(c *fiber.Ctx, tenantID, userID int, call *JMAPMeth
 			Color:               "#0078D4",
 			Timezone:            "UTC",
 			CTag:                ics.GenerateETag(uuid.New().String()),
-			SyncToken:           "http://cal.example.com/sync/" + uuid.New().String(),
+			SyncToken:           models.NewSyncToken(h.baseURL),
 			SupportedComponents: []string{"VEVENT", "VTODO"},
 			MaxResourceSize:     10485760,
 			IsVisible:           true,

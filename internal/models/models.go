@@ -2,8 +2,32 @@ package models
 
 import (
 	"encoding/json"
+	"strings"
 	"time"
+
+	"github.com/google/uuid"
 )
+
+// LegacySyncTokenPrefix is the placeholder host older versions put in every sync token. Tokens
+// are opaque and matched exactly against the stored value, so tokens already issued with it stay
+// valid; calendars created before the fix keep it (the change-log trigger keeps a calendar's prefix).
+const LegacySyncTokenPrefix = "http://cal.example.com/sync/"
+
+// SyncTokenPrefix is the sync-token prefix for a public base URL ("<baseURL>/sync/"), or
+// LegacySyncTokenPrefix when no base URL is configured.
+func SyncTokenPrefix(baseURL string) string {
+	baseURL = strings.TrimRight(strings.TrimSpace(baseURL), "/")
+	if baseURL == "" {
+		return LegacySyncTokenPrefix
+	}
+	return baseURL + "/sync/"
+}
+
+// NewSyncToken returns a new calendar's initial sync token (RFC 6578 tokens are URIs): the
+// public base URL's /sync/ prefix plus a random UUID.
+func NewSyncToken(baseURL string) string {
+	return SyncTokenPrefix(baseURL) + uuid.New().String()
+}
 
 // User is an account in CalDev's own table (<schema>.mail_accounts). An internal account is a
 // copy of the mail system's public.mail_accounts row (same id and email); an external one was

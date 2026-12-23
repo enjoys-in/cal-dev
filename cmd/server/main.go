@@ -88,6 +88,7 @@ func main() {
 		"migrations/008_mail_accounts_email_lower.sql",
 		"migrations/009_drop_table_prefix.sql",
 		"migrations/010_caldev_mail_accounts.sql",
+		"migrations/011_sync_token_prefix.sql",
 	}
 	// The original layout: schema/full_init.sql already contains what these built. A database
 	// created from that file (no migration history) skips them; 009 onward still run, which is
@@ -156,6 +157,7 @@ func main() {
 	// Initialize handlers
 	caldavHandler := caldav.NewHandler(db, schedulingSvc)
 	caldavHandler.SetAvailability(availSvc)
+	caldavHandler.SetPublicURL(cfg.Server.PublicURL()) // prefix of new calendars' sync tokens
 	// Advertised in the JMAP session (apiUrl, eventSourceUrl): the public URL (CALDEV_PUBLIC_URL, or
 	// https://calender.airsend.in by default).
 	baseURL := cfg.Server.PublicURL()

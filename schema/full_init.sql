@@ -409,7 +409,8 @@ END;
 $$ LANGUAGE plpgsql SET search_path = caldev, public;
 
 -- Event change log. Bumps the calendar's ctag/sync_token and records one change row. Does nothing
--- when the calendar itself is being deleted (a calendar delete cascades to its events).
+-- when the calendar itself is being deleted (a calendar delete cascades to its events). The new
+-- token keeps the calendar's current prefix (everything up to the last '/').
 CREATE OR REPLACE FUNCTION caldev_log_event_change(
     p_tenant INTEGER, p_calendar UUID, p_uid TEXT, p_recurrence_id TEXT, p_event_id UUID, p_change TEXT)
 RETURNS void AS $$
@@ -418,7 +419,8 @@ DECLARE
 BEGIN
     UPDATE calendars
     SET ctag = encode(digest(uuid_generate_v4()::text, 'sha256'), 'hex'),
-        sync_token = 'http://cal.example.com/sync/' || encode(digest(NOW()::text || uuid_generate_v4()::text, 'sha256'), 'hex')
+        sync_token = COALESCE(substring(sync_token from '^(.*/)'), 'http://cal.example.com/sync/')
+                     || encode(digest(NOW()::text || uuid_generate_v4()::text, 'sha256'), 'hex')
     WHERE id = p_calendar
     RETURNING sync_token INTO tok;
 
