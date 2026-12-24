@@ -271,6 +271,7 @@ func startServer(withServerSMTP bool, sinkServer *sink) {
 		"AUTH_JWT_SECRET=" + jwtSecret, "AUTH_JWT_ISSUER=caldev-e2e",
 		"ADMIN_API_KEY=" + adminKey,
 		"MAIL_RELAY_LABEL=Company relay",
+		"CALDEV_MODE=standalone",
 		// standalone: the environment is built from scratch, so no mail relay is configured;
 		// MCP is left at its default (on)
 	}
@@ -767,6 +768,38 @@ func main() {
 	noSecret.Dir = repo
 	noSecret.Env = append(os.Environ(), "AUTH_JWT_SECRET=")
 	check("cmd/token refuses to run without AUTH_JWT_SECRET", noSecret.Run() != nil)
+
+	// ---- 10c. MCP API keys issued by CalDev (standalone mode) ----
+	fmt.Println("== 10c. MCP API keys (CALDEV_MODE=standalone)")
+	code, b = alice.do("POST", "/api/mcp-keys/", map[string]any{"label": "Claude Code"}, nil)
+	var made struct {
+		Result struct {
+			Key    string `json:"key"`
+			MCPKey struct {
+				ID string `json:"id"`
+			} `json:"mcp_key"`
+		}
+	}
+	_ = json.Unmarshal(b, &made)
+	check("create an MCP key", code == 201 && strings.HasPrefix(made.Result.Key, "as_mcp_"), code, " ", trim(string(b)))
+	code, b = alice.do("GET", "/api/mcp-keys/", nil, nil)
+	check("list shows the key without its text", code == 200 && strings.Contains(string(b), made.Result.MCPKey.ID) && !strings.Contains(string(b), made.Result.Key), code)
+	mcpInit := func(token string) (int, string) {
+		c := client{token: token}
+		code, b := c.do("POST", "/mcp", map[string]any{"jsonrpc": "2.0", "id": 1, "method": "initialize",
+			"params": map[string]any{"protocolVersion": "2025-06-18", "capabilities": map[string]any{},
+				"clientInfo": map[string]any{"name": "e2e", "version": "1"}}},
+			map[string]string{"Accept": "application/json, text/event-stream"})
+		return code, string(b)
+	}
+	code, body = mcpInit(made.Result.Key)
+	check("MCP accepts the key (checked in CalDev's database)", code == 200 && strings.Contains(body, "serverInfo"), code, " ", trim(body))
+	code, _ = mcpInit("as_mcp_not-a-real-key")
+	check("MCP refuses an unknown key", code == 401, code)
+	code, _ = alice.do("DELETE", "/api/mcp-keys/"+made.Result.MCPKey.ID, nil, nil)
+	check("revoke the key", code == 200, code)
+	code, _ = mcpInit(made.Result.Key)
+	check("a revoked key is refused at once", code == 401, code)
 
 	// ---- 11. a server with no way to send ----
 	fmt.Println("== 11. restart without server SMTP: nothing configured")

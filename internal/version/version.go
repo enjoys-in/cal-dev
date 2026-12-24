@@ -4,7 +4,7 @@
 package version
 
 // Version is CalDev's semantic version.
-const Version = "1.2.0"
+const Version = "1.3.0"
 
 // UserAgent identifies CalDev in outgoing HTTP requests.
 const UserAgent = "CalDev/" + Version

@@ -2,6 +2,7 @@ package config
 
 import (
 	"os"
+	"strings"
 	"testing"
 )
 
@@ -130,7 +131,7 @@ func TestValidateServerSMTP(t *testing.T) {
 }
 
 func TestBrandAndMCPDefaults(t *testing.T) {
-	for _, k := range []string{"BRAND_NAME", "BRAND_POWERED_BY", "BRAND_URL", "MCP_ACCESS_TOKEN_KEY_LABEL", "MCP_API_KEY_PREFIX"} {
+	for _, k := range []string{"BRAND_NAME", "BRAND_POWERED_BY", "BRAND_URL", "MCP_ACCESS_TOKEN_KEY_LABEL"} {
 		t.Setenv(k, "x")
 		os.Unsetenv(k) // t.Setenv restores it afterwards
 	}
@@ -138,8 +139,8 @@ func TestBrandAndMCPDefaults(t *testing.T) {
 	if c.Brand != (BrandConfig{Name: "Airsend", PoweredBy: "Enjoys", URL: "https://airsend.in"}) {
 		t.Fatalf("brand = %+v", c.Brand)
 	}
-	if c.MCP.AccessTokenKeyLabel != "airsend:mcp:access-token:v1" || c.MCP.APIKeyPrefix != "as_mcp_" {
-		t.Fatalf("mcp = %q %q", c.MCP.AccessTokenKeyLabel, c.MCP.APIKeyPrefix)
+	if c.MCP.AccessTokenKeyLabel != "airsend:mcp:access-token:v1" {
+		t.Fatalf("mcp label = %q", c.MCP.AccessTokenKeyLabel)
 	}
 }
 
@@ -148,22 +149,21 @@ func TestBrandAndMCPOverrides(t *testing.T) {
 	t.Setenv("BRAND_POWERED_BY", "Acme Inc.")
 	t.Setenv("BRAND_URL", "https://acme.example")
 	t.Setenv("MCP_ACCESS_TOKEN_KEY_LABEL", "acme:mcp:v1")
-	t.Setenv("MCP_API_KEY_PREFIX", "acme_")
 	c := Load()
 	if c.Brand != (BrandConfig{Name: "Acme", PoweredBy: "Acme Inc.", URL: "https://acme.example"}) {
 		t.Fatalf("brand = %+v", c.Brand)
 	}
-	if c.MCP.AccessTokenKeyLabel != "acme:mcp:v1" || c.MCP.APIKeyPrefix != "acme_" {
-		t.Fatalf("mcp = %q %q", c.MCP.AccessTokenKeyLabel, c.MCP.APIKeyPrefix)
+	if c.MCP.AccessTokenKeyLabel != "acme:mcp:v1" {
+		t.Fatalf("mcp label = %q", c.MCP.AccessTokenKeyLabel)
 	}
 
-	// Set but empty: "Powered by", the website and API keys are turned off; the name keeps its default.
-	for _, k := range []string{"BRAND_NAME", "BRAND_POWERED_BY", "BRAND_URL", "MCP_API_KEY_PREFIX"} {
+	// Set but empty: "Powered by" and the website are turned off; the name keeps its default.
+	for _, k := range []string{"BRAND_NAME", "BRAND_POWERED_BY", "BRAND_URL"} {
 		t.Setenv(k, "")
 	}
 	c = Load()
-	if c.Brand != (BrandConfig{Name: "Airsend"}) || c.MCP.APIKeyPrefix != "" {
-		t.Fatalf("brand = %+v, prefix = %q", c.Brand, c.MCP.APIKeyPrefix)
+	if c.Brand != (BrandConfig{Name: "Airsend"}) {
+		t.Fatalf("brand = %+v", c.Brand)
 	}
 }
 
@@ -177,5 +177,62 @@ func TestBrandText(t *testing.T) {
 		if got := BrandText(in, "fallback"); got != want {
 			t.Errorf("BrandText(%q) = %q, want %q", in, got, want)
 		}
+	}
+}
+
+func TestMode(t *testing.T) {
+	t.Setenv("CALDEV_MODE", "x")
+	os.Unsetenv("CALDEV_MODE")
+	if c := Load(); c.Mode != ModeAirsend || c.Standalone() {
+		t.Fatalf("default mode = %q", c.Mode)
+	}
+	t.Setenv("CALDEV_MODE", " Standalone ")
+	if c := Load(); c.Mode != ModeStandalone || !c.Standalone() {
+		t.Fatalf("mode = %q", c.Mode)
+	}
+
+	t.Setenv("ALLOW_INSECURE_DEFAULTS", "")
+	t.Setenv("AIRSEND_INTERNAL_URL", "https://api.example/api/v1/internal/calendar/mail")
+	t.Setenv("AIRSEND_INTERNAL_TOKEN", "t")
+	t.Setenv("AIRSEND_INTERNAL_SECRET", "s")
+	c := Load()
+	c.Auth = AuthConfig{JWTSecret: "unit-test-secret-not-a-real-one-0123456789", JWTIssuer: "x", RequireExp: true}
+	if c.Airsend.InternalURL != "" {
+		t.Fatalf("standalone must not use AIRSEND_INTERNAL_URL: %q", c.Airsend.InternalURL)
+	}
+	fatal, warnings := c.Validate()
+	ignored := false
+	for _, w := range warnings {
+		ignored = ignored || strings.Contains(w, "AIRSEND_INTERNAL_URL is ignored")
+	}
+	if len(fatal) != 0 || !ignored {
+		t.Fatalf("fatal=%v warnings=%v", fatal, warnings)
+	}
+
+	c.Mode = "cloud"
+	if fatal, _ := c.Validate(); len(fatal) == 0 {
+		t.Fatal("an unknown mode must be fatal")
+	}
+}
+
+func TestMCPAuthorizationServersDefault(t *testing.T) {
+	t.Setenv("CALDEV_MODE", "")
+	t.Setenv("MCP_AUTHORIZATION_SERVERS", "x")
+	os.Unsetenv("MCP_AUTHORIZATION_SERVERS")
+	if got := Load().MCP.AuthorizationServers; len(got) != 1 || got[0] != DefaultMCPAuthorizationServer {
+		t.Fatalf("airsend default = %v", got)
+	}
+	t.Setenv("CALDEV_MODE", ModeStandalone)
+	if got := Load().MCP.AuthorizationServers; len(got) != 0 {
+		t.Fatalf("standalone must not default to Airsend: %v", got)
+	}
+	t.Setenv("CALDEV_MODE", ModeAirsend)
+	t.Setenv("MCP_AUTHORIZATION_SERVERS", "")
+	if got := Load().MCP.AuthorizationServers; len(got) != 0 {
+		t.Fatalf("an empty setting must advertise none: %v", got)
+	}
+	t.Setenv("MCP_AUTHORIZATION_SERVERS", "https://auth.example/, https://b.example")
+	if got := Load().MCP.AuthorizationServers; len(got) != 2 || got[0] != "https://auth.example" {
+		t.Fatalf("custom = %v", got)
 	}
 }

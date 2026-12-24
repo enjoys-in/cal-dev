@@ -164,7 +164,7 @@ func (s *Store) GetUserByID(ctx context.Context, id int) (*models.User, error) {
 // such a mailbox, or when there is no mail system (standalone CalDev).
 func (s *Store) ProvisionInternalAccount(ctx context.Context, email string) (*models.User, error) {
 	email = normEmail(email)
-	if email == "" {
+	if email == "" || s.standalone {
 		return nil, nil
 	}
 	u, err := scanUser(s.db.QueryRowContext(ctx, `
@@ -196,6 +196,9 @@ func (s *Store) ProvisionInternalAccount(ctx context.Context, email string) (*mo
 // InternalAccountAllowed checks the mail system for an internal account: the Airsend mailbox must
 // still exist, be active and have the calendar enabled. Always true without a mail system.
 func (s *Store) InternalAccountAllowed(ctx context.Context, id int) (bool, string, error) {
+	if s.standalone {
+		return true, "", nil
+	}
 	var status, enabled string
 	err := s.db.QueryRowContext(ctx, `
 		SELECT upper(COALESCE(m.status, 'ACTIVE')), COALESCE(st.calender_config->>'enable_calender', 'false')
@@ -261,6 +264,9 @@ func (s *Store) EnsureUserByEmail(ctx context.Context, email, name string) (*mod
 
 // mailSystemHasEmail reports whether public.mail_accounts has this address (false without one).
 func (s *Store) mailSystemHasEmail(ctx context.Context, email string) (bool, error) {
+	if s.standalone {
+		return false, nil
+	}
 	var exists bool
 	err := s.db.QueryRowContext(ctx,
 		`SELECT EXISTS (SELECT 1 FROM public.mail_accounts WHERE lower(email) = $1)`, normEmail(email)).Scan(&exists)

@@ -520,7 +520,24 @@ POST   /api/admin/users      {"email": "…", "name": "…"}   → onboard any e
 
 ---
 
-## 10. JMAP API — `/jmap/`
+## 9a. MCP API Keys — `/api/mcp-keys/` (standalone only)
+
+Served only with `CALDEV_MODE=standalone`; in airsend mode these routes answer `404` and keys are made in Airsend. A key is sent as `Authorization: Bearer as_mcp_…` on `/mcp` (MCP clients such as Claude Code, Cursor or scripts). It is shown once, stored as a SHA-256 hash and checked in CalDev's database on every request (no cache: a revoked key stops working at once). At most 20 active keys per user.
+
+```
+GET    /api/mcp-keys/                                         → { "mcp_keys": [ … ] }   (key text is never listed)
+POST   /api/mcp-keys/  {"label": "Claude Code", "expires_in_days": 90}  → 201 { "key": "as_mcp_…", "mcp_key": { … } }
+DELETE /api/mcp-keys/:id                                      → 200 (404 if not yours or already revoked)
+```
+
+`label`: optional, at most 255 characters (default `MCP key`). `expires_in_days`: 0–3650; 0 or missing = never expires. The body may be empty. `409` when you already have 20 active keys. Results come in the usual `{ "success", "message", "result" }` envelope.
+
+`mcp_key`: `{ "id": "<uuid>", "label": "…", "key_prefix": "as_mcp_XXXXXX", "created_at": "…", "expires_at": null, "last_used_at": null }`
+
+---
+
+## 10. JMAP API
+ — `/jmap/`
 
 Auth: **JWT** (`Authorization: Bearer` header or `access_token` cookie)
 
@@ -775,6 +792,9 @@ All JSON field names match these models exactly.
 | `GET` | `/api/api-keys` | JWT | List your onboarding API keys |
 | `POST` | `/api/api-keys` | JWT | Create an onboarding API key (shown once) |
 | `DELETE` | `/api/api-keys/:id` | JWT | Revoke one of your keys |
+| `GET` | `/api/mcp-keys/` | JWT (standalone) | List your MCP API keys |
+| `POST` | `/api/mcp-keys/` | JWT (standalone) | Create an MCP API key `as_mcp_…` (shown once) |
+| `DELETE` | `/api/mcp-keys/:id` | JWT (standalone) | Revoke one of your MCP API keys |
 | `GET` | `/api/admin/api-keys` | Admin key | List all keys (`?owner_email=`) |
 | `POST` | `/api/admin/api-keys` | Admin key | Create a key for any owner email |
 | `DELETE` | `/api/admin/api-keys/:id` | Admin key | Revoke any key |
