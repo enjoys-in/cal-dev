@@ -414,13 +414,57 @@ With no body the saved configuration is tested, and its `status` / `last_tested_
 ```
 
 ### `DELETE /api/calendars/:id/smtp`
-Remove SMTP configuration for the calendar.
+Remove SMTP configuration for the calendar. A calendar set to `smtp` mail delivery goes back to `auto`.
 
 **Response:** `204 No Content`
 
+### Mail delivery — `/api/calendars/:id/mail-delivery`
+
+How the calendar sends its invitation, update, cancellation and RSVP emails.
+
+| Mode | Sends through |
+|---|---|
+| `auto` (default) | its own SMTP server while it is active, else the mail relay (accounts linked to the host mail system), else the server SMTP |
+| `smtp` | only its own SMTP server (still tried while `failing`) |
+| `relay` | only the mail relay |
+| `system` | only the server-wide SMTP server (`SMTP_HOST`) |
+
+When the chosen way is not available, the email is not sent: the scheduling message gets status `unconfigured_smtp` with the reason.
+
+#### `GET /api/calendars/:id/mail-delivery`
+
+```json
+{
+  "success": true,
+  "message": "mail delivery loaded",
+  "result": {
+    "mode": "auto",
+    "route": "system",
+    "options": [
+      { "mode": "auto", "label": "Automatic", "available": true },
+      { "mode": "smtp", "label": "Own SMTP server", "available": false },
+      { "mode": "relay", "label": "Mail relay", "available": false },
+      { "mode": "system", "label": "Server SMTP", "available": true, "from_email": "calendar@example.com" }
+    ]
+  }
+}
+```
+
+`route` is how the next email goes out (`smtp`, `relay`, `system`), or `""` with a `reason` when it would not be sent. The relay label comes from `MAIL_RELAY_LABEL`. The `smtp` option also carries `status` (`active`, `failing`, `disabled`) and `from_email` once a server is saved.
+
+#### `PUT /api/calendars/:id/mail-delivery`
+
+```json
+{ "mode": "smtp" }
+```
+
+Returns the same body as `GET`. `400` for an unknown mode; `409` when the mode is not available now (no SMTP server saved for the calendar, the account cannot use the relay, or the server has no SMTP configured); `404` for a calendar that is not yours.
+
+JMAP `Calendar/get` shows the setting as `mailDelivery`, and `canSendInvitations` is true when the setting has a way to send right now.
+
 ---
 
-## 8. Public Web RSVP — `/api/public/rsvp`
+## 8. Public Web RSVP) — `/api/public/rsvp`
 
 Auth: **None (protected by a signed HMAC token)**. No app headers needed.
 
@@ -721,6 +765,8 @@ All JSON field names match these models exactly.
 | `PUT` | `/api/calendars/:id/smtp` | JWT | Upsert calendar SMTP configuration |
 | `POST` | `/api/calendars/:id/smtp/test` | JWT | Test calendar SMTP connectivity |
 | `DELETE` | `/api/calendars/:id/smtp` | JWT | Delete calendar SMTP configuration |
+| `GET` | `/api/calendars/:id/mail-delivery` | JWT | How the calendar sends its emails, and its options |
+| `PUT` | `/api/calendars/:id/mail-delivery` | JWT | Choose auto / smtp / relay / system |
 | `GET` | `/api/public/rsvp` | Signed token | Public web RSVP page (shows choices / asks to confirm) |
 | `POST` | `/api/public/rsvp` | Signed token | Public web RSVP: records the answer |
 | `POST` | `/api/scheduling/rsvp` | JWT | In-app user RSVP endpoint |

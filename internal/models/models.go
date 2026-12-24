@@ -110,8 +110,13 @@ type Calendar struct {
 	Properties          json.RawMessage `json:"properties" db:"properties"`
 	HasByoSmtp          bool            `json:"has_byo_smtp" db:"has_byo_smtp"`
 	ByoSmtpFrom         string          `json:"byo_smtp_from" db:"byo_smtp_from"`
-	CreatedAt           time.Time       `json:"created_at" db:"created_at"`
-	UpdatedAt           time.Time       `json:"updated_at" db:"updated_at"`
+	// ByoSmtpStatus is the status of the calendar's own SMTP server: "" when none is saved, else
+	// active, failing or disabled.
+	ByoSmtpStatus string `json:"byo_smtp_status" db:"byo_smtp_status"`
+	// MailDelivery is how the calendar sends invitation emails (MailDelivery* below; "" = auto).
+	MailDelivery string    `json:"mail_delivery" db:"mail_delivery"`
+	CreatedAt    time.Time `json:"created_at" db:"created_at"`
+	UpdatedAt    time.Time `json:"updated_at" db:"updated_at"`
 }
 
 // CalendarSMTP represents the outbound SMTP configuration for a calendar.
@@ -312,4 +317,35 @@ type JMAPSession struct {
 	UploadURL       string                 `json:"uploadUrl"`
 	EventSourceURL  string                 `json:"eventSourceUrl"`
 	State           string                 `json:"state"`
+}
+
+// How a calendar sends invitation, update, cancellation and RSVP emails (calendars.mail_delivery).
+const (
+	// MailDeliveryAuto: the calendar's own SMTP server while it works, else the mail relay
+	// (accounts linked to the host mail system), else the server-wide SMTP server. The default.
+	MailDeliveryAuto = "auto"
+	// MailDeliverySMTP: only the calendar's own SMTP server (calendar_smtp).
+	MailDeliverySMTP = "smtp"
+	// MailDeliveryRelay: only the mail relay (MAIL_RELAY_URL / the host mail system).
+	MailDeliveryRelay = "relay"
+	// MailDeliverySystem: only the server-wide SMTP server (SMTP_HOST).
+	MailDeliverySystem = "system"
+)
+
+// MailDeliveryModes lists every valid MailDelivery value, in the order they are offered.
+var MailDeliveryModes = []string{MailDeliveryAuto, MailDeliverySMTP, MailDeliveryRelay, MailDeliverySystem}
+
+// NormalizeMailDelivery returns mode lower-cased and trimmed, MailDeliveryAuto for "", and ""
+// for a value that is not a mode.
+func NormalizeMailDelivery(mode string) string {
+	mode = strings.ToLower(strings.TrimSpace(mode))
+	if mode == "" {
+		return MailDeliveryAuto
+	}
+	for _, m := range MailDeliveryModes {
+		if m == mode {
+			return m
+		}
+	}
+	return ""
 }

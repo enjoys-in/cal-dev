@@ -890,8 +890,13 @@ func (h *Handler) calendarGet(c *fiber.Ctx, tenantID, userID int, call *JMAPMeth
 		return jmapMethodError("serverFail", err.Error(), call.CallID)
 	}
 
+	var senderLinked func() (bool, error)
+	if h.scheduling != nil {
+		senderLinked = h.scheduling.SenderLinkedFunc(c.UserContext(), tenantID)
+	}
 	list := make([]map[string]interface{}, 0, len(calendars))
 	for _, cal := range calendars {
+		canSend, mailDelivery := h.canSendInvitations(cal, senderLinked)
 		list = append(list, map[string]interface{}{
 			"id":                  cal.ID,
 			"name":                cal.Name,
@@ -905,7 +910,8 @@ func (h *Handler) calendarGet(c *fiber.Ctx, tenantID, userID int, call *JMAPMeth
 			"supportedComponents": cal.SupportedComponents,
 			"hasByoSmtp":          cal.HasByoSmtp,
 			"byoSmtpFrom":         cal.ByoSmtpFrom,
-			"canSendInvitations":  cal.HasByoSmtp,
+			"canSendInvitations":  canSend,
+			"mailDelivery":        mailDelivery,
 			"myRights": map[string]bool{
 				"mayReadItems": true,
 				"mayWriteAll":  !cal.IsReadOnly,
@@ -1755,4 +1761,19 @@ func jmapMethodError(errType, description, callID string) interface{} {
 		"type":        errType,
 		"description": description,
 	}, callID}
+}
+
+// canSendInvitations reports whether invitations from cal would be emailed now (its mail
+// delivery setting has a way out), and that setting.
+func (h *Handler) canSendInvitations(cal *models.Calendar, senderLinked func() (bool, error)) (bool, string) {
+	mode := models.NormalizeMailDelivery(cal.MailDelivery)
+	if h.scheduling == nil {
+		return cal.HasByoSmtp, mode
+	}
+	route, _, err := h.scheduling.CalendarRoute(cal, senderLinked)
+	if err != nil {
+		log.Printf("jmap: mail delivery of calendar %s: %v", cal.ID, err)
+		return false, mode
+	}
+	return route != "", mode
 }
