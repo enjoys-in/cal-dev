@@ -18,6 +18,8 @@ What it checks:
 - JMAP `Calendar/get` shows `mailDelivery` and the right `canSendInvitations`
 - MCP is on by default and accepts a CalDev JWT
 - the email footer and the .ics `PRODID` carry the default brand (Airsend, powered by Enjoys)
+- with `CALDEV_MODE=standalone`, `/api/mcp-keys` creates `as_mcp_` keys that `/mcp` accepts (checked in
+  CalDev's database) and refuses as soon as they are revoked
 - `cmd/token` signs a JWT that onboards a new account and works on JMAP; it refuses to run without
   `AUTH_JWT_SECRET`
 - migration 013 is applied, and the database refuses unknown modes

@@ -58,6 +58,18 @@ type APIKey struct {
 	RevokedAt  *time.Time `json:"revoked_at,omitempty"`
 }
 
+// MCPKey is a personal MCP API key issued by CalDev (mcp_keys). The key itself is never stored.
+type MCPKey struct {
+	ID         string     `json:"id"`
+	UserID     int        `json:"-"`
+	Label      string     `json:"label"`
+	KeyPrefix  string     `json:"key_prefix"`
+	CreatedAt  time.Time  `json:"created_at"`
+	ExpiresAt  *time.Time `json:"expires_at"`
+	LastUsedAt *time.Time `json:"last_used_at"`
+	RevokedAt  *time.Time `json:"revoked_at,omitempty"`
+}
+
 // AppPassword is a CalDAV/JMAP app-specific password (like Nextcloud app passwords).
 // Stored in app_passwords, linked to mail_accounts.
 type AppPassword struct {

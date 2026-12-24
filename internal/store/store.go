@@ -21,7 +21,14 @@ import (
 // Store provides the data access layer for all CalDAV entities.
 type Store struct {
 	db *sql.DB
+	// standalone: never read Airsend's tables (public.mail_accounts, public.account_settings),
+	// even when they exist (CALDEV_MODE=standalone). See SetStandalone.
+	standalone bool
 }
+
+// SetStandalone stops the store from reading Airsend's tables (CALDEV_MODE=standalone). Call it
+// once at startup, before serving.
+func (s *Store) SetStandalone(on bool) { s.standalone = on }
 
 // New creates a new Store with a database connection.
 func New(cfg *config.DatabaseConfig) (*Store, error) {

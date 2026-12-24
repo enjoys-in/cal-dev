@@ -30,9 +30,9 @@ type Identity struct {
 // identityKey holds the Identity in TokenInfo.Extra.
 const identityKey = "caldev.identity"
 
-// DefaultAPIKeyPrefix starts every personal MCP API key issued by airsend-api (MCP_API_KEY_PREFIX
-// changes it).
-const DefaultAPIKeyPrefix = "as_mcp_"
+// APIKeyPrefix starts every personal MCP API key: issued by Airsend (checked with it) or, in
+// standalone mode, by CalDev (POST /api/mcp-keys, checked in CalDev's database).
+const APIKeyPrefix = "as_mcp_"
 
 // KeyInfo is what airsend-api says about an MCP API key.
 type KeyInfo struct {
@@ -62,9 +62,9 @@ type VerifierConfig struct {
 
 	// CheckKey verifies personal API keys (as_mcp_...); nil refuses them.
 	CheckKey KeyChecker
-	// APIKeyPrefix marks a bearer credential as a personal API key (MCP_API_KEY_PREFIX, default
-	// DefaultAPIKeyPrefix). Empty refuses API keys.
-	APIKeyPrefix string
+	// NoKeyCache asks CheckKey on every request instead of caching its answers (keys checked in
+	// CalDev's own database: a revoked key stops at once).
+	NoKeyCache bool
 
 	// resolveUser replaces Auth.ResolveUserFromToken in tests.
 	resolveUser func(context.Context, *auth.Claims) (*auth.ResolvedAuth, error)
@@ -99,7 +99,7 @@ func AccessTokenKeyWithLabel(sharedSecret, label string) []byte {
 //   - a personal MCP API key (as_mcp_...), checked with airsend-api and cached briefly;
 //   - an Airsend login JWT, checked exactly like the JMAP API (direct use, development).
 func Verifier(cfg VerifierConfig) mcpauth.TokenVerifier {
-	keys := &keyCache{check: cfg.CheckKey, entries: map[[32]byte]keyEntry{}}
+	keys := &keyCache{check: cfg.CheckKey, noCache: cfg.NoKeyCache, entries: map[[32]byte]keyEntry{}}
 	return func(ctx context.Context, token string, r *http.Request) (*mcpauth.TokenInfo, error) {
 		var (
 			email string
@@ -107,7 +107,7 @@ func Verifier(cfg VerifierConfig) mcpauth.TokenVerifier {
 			kind  string
 		)
 		switch {
-		case cfg.APIKeyPrefix != "" && strings.HasPrefix(token, cfg.APIKeyPrefix):
+		case strings.HasPrefix(token, APIKeyPrefix):
 			kind = "api_key"
 			info, err := keys.lookup(ctx, token)
 			if err != nil {
@@ -226,6 +226,7 @@ func (cfg VerifierConfig) parseAccessToken(token string) (accessClaims, error) {
 // cost a call per request. A revoked key keeps working at most keyCacheTTL.
 type keyCache struct {
 	check   KeyChecker
+	noCache bool
 	mu      sync.Mutex
 	entries map[[32]byte]keyEntry // sha256(key) → answer
 }
@@ -248,7 +249,7 @@ func (c *keyCache) lookup(ctx context.Context, key string) (KeyInfo, error) {
 	h := sha256.Sum256([]byte(key))
 	now := time.Now()
 	c.mu.Lock()
-	if e, ok := c.entries[h]; ok && now.Before(e.expires) {
+	if e, ok := c.entries[h]; ok && !c.noCache && now.Before(e.expires) {
 		c.mu.Unlock()
 		return e.info, nil
 	}
@@ -260,6 +261,9 @@ func (c *keyCache) lookup(ctx context.Context, key string) (KeyInfo, error) {
 	}
 	if info.Active && !info.Exp.IsZero() && !now.Before(info.Exp) {
 		info.Active = false
+	}
+	if c.noCache {
+		return info, nil
 	}
 	ttl := keyCacheNegative
 	if info.Active {

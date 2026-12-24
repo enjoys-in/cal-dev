@@ -68,6 +68,12 @@ func main() {
 	}
 	defer db.Close()
 	log.Println("Connected to PostgreSQL")
+	db.SetStandalone(cfg.Standalone())
+	if cfg.Standalone() {
+		log.Printf("Mode: standalone (CalDev accounts only; Airsend is not used; MCP API keys from /api/mcp-keys)")
+	} else {
+		log.Printf("Mode: airsend (Airsend mailboxes, airsend-api mail route and MCP API keys)")
+	}
 
 	// CalDev lives in its own schema (DB_SCHEMA, default caldev). Before anything else, move
 	// CalDev objects an older version left in public into it (data kept, nothing dropped), so the
@@ -92,6 +98,7 @@ func main() {
 		"migrations/011_sync_token_prefix.sql",
 		"migrations/012_initial_sync_token.sql",
 		"migrations/013_calendar_mail_delivery.sql",
+		"migrations/014_mcp_keys.sql",
 	}
 	// The original layout: schema/full_init.sql already contains what these built. A database
 	// created from that file (no migration history) skips them; 009 onward still run, which is
@@ -128,7 +135,7 @@ func main() {
 	if c := airsendClient; c != nil {
 		schedulingSvc.SetAirsendClient(c)
 		log.Printf("Calendar emails of internal accounts go to airsend-api (%s)", cfg.Airsend.InternalURL)
-	} else {
+	} else if !cfg.Standalone() {
 		log.Printf("WARNING: AIRSEND_INTERNAL_URL is not set (check that docker-compose passes it): invitation emails of Airsend accounts cannot be sent; only calendars with their own SMTP can send")
 	}
 	if s := cfg.Mail.SMTP; s.Enabled() {
@@ -391,14 +398,20 @@ func main() {
 			Issuers:        cfg.MCP.AuthorizationServers,
 			Resource:       baseURL + mcpserver.Path,
 			Scope:          "calendar",
-			APIKeyPrefix:   cfg.MCP.APIKeyPrefix,
 		}
 		// Personal MCP API keys (as_mcp_...) are checked with airsend-api over the signed internal channel.
 		introspectURL := cfg.MCP.IntrospectURL
 		if introspectURL == "" {
 			introspectURL = airsend.IntrospectURL(cfg.Airsend.InternalURL)
 		}
-		if airsendClient != nil && introspectURL != "" && cfg.MCP.APIKeyPrefix != "" {
+		if cfg.Standalone() {
+			// Standalone: keys are created with /api/mcp-keys and checked in CalDev's database, every
+			// time (no cache), so a revoked key stops at once.
+			verifierCfg.CheckKey = localMCPKeyChecker(db)
+			verifierCfg.NoKeyCache = true
+			mcpKeyGroup := app.Group("/api/mcp-keys", middleware.JMAPAuth(authSvc, db))
+			registerMCPKeyRoutes(mcpKeyGroup, db)
+		} else if airsendClient != nil && introspectURL != "" {
 			resource := verifierCfg.Resource
 			verifierCfg.CheckKey = func(ctx context.Context, key string) (mcpserver.KeyInfo, error) {
 				k, err := airsendClient.IntrospectMCPKey(ctx, introspectURL, key, resource)

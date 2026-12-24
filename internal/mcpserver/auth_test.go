@@ -29,7 +29,6 @@ func testVerifierConfig(check KeyChecker) VerifierConfig {
 		Resource:       testResource,
 		Scope:          "calendar",
 		CheckKey:       check,
-		APIKeyPrefix:   DefaultAPIKeyPrefix,
 		resolveUser: func(_ context.Context, c *auth.Claims) (*auth.ResolvedAuth, error) {
 			if c.Email == "gone@airsend.in" {
 				return nil, auth.ErrAccountInactive
@@ -152,24 +151,6 @@ func TestVerifierStillAcceptsAirsendLoginJWT(t *testing.T) {
 	}
 }
 
-func TestVerifierAPIKeyPrefix(t *testing.T) {
-	check := func(context.Context, string) (KeyInfo, error) {
-		return KeyInfo{Active: true, Email: "me@airsend.in", Scope: "calendar"}, nil
-	}
-	cfg := testVerifierConfig(check)
-	cfg.APIKeyPrefix = "acme_"
-	if _, err := verify(cfg, "acme_good"); err != nil {
-		t.Fatalf("custom prefix: %v", err)
-	}
-	if _, err := verify(cfg, "as_mcp_good"); !errors.Is(err, mcpauth.ErrInvalidToken) {
-		t.Fatalf("old prefix with a custom one set: err = %v", err)
-	}
-	cfg.APIKeyPrefix = ""
-	if _, err := verify(cfg, "as_mcp_good"); !errors.Is(err, mcpauth.ErrInvalidToken) {
-		t.Fatalf("no prefix: keys must be refused, err = %v", err)
-	}
-}
-
 func TestAccessTokenKeyLabel(t *testing.T) {
 	if string(AccessTokenKey(testLoginSecret)) != string(AccessTokenKeyWithLabel(testLoginSecret, DefaultAccessTokenKeyLabel)) {
 		t.Fatal("AccessTokenKey must use the default label")
@@ -184,5 +165,28 @@ func TestAccessTokenKeyLabel(t *testing.T) {
 	}
 	if _, err := verify(cfg, accessToken(t, nil, AccessTokenKey(testLoginSecret))); !errors.Is(err, mcpauth.ErrInvalidToken) {
 		t.Fatalf("token signed under the default label must fail with a custom one: err = %v", err)
+	}
+}
+
+func TestVerifierNoKeyCache(t *testing.T) {
+	active := true
+	var calls int
+	check := func(context.Context, string) (KeyInfo, error) {
+		calls++
+		return KeyInfo{Active: active, Email: "me@airsend.in", Scope: "calendar"}, nil
+	}
+	cfg := testVerifierConfig(check)
+	cfg.NoKeyCache = true
+	v := Verifier(cfg)
+	r := httptest.NewRequest("POST", "/mcp", nil)
+	if _, err := v(context.Background(), "as_mcp_good", r); err != nil {
+		t.Fatal(err)
+	}
+	active = false // revoked in the database
+	if _, err := v(context.Background(), "as_mcp_good", r); !errors.Is(err, mcpauth.ErrInvalidToken) {
+		t.Fatalf("revoked key must fail at once: %v", err)
+	}
+	if calls != 2 {
+		t.Fatalf("checked %d times, want 2 (no cache)", calls)
 	}
 }

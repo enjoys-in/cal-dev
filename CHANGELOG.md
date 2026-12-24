@@ -3,6 +3,25 @@
 All notable changes to CalDev. The version lives in one place, `internal/version/version.go`:
 bump it and add an entry here in the same commit.
 
+## 1.3.0 — 2026-12-24
+
+### Added
+- **`CALDEV_MODE`**: `airsend` (default, unchanged behaviour) or `standalone`. Standalone uses only
+  CalDev's own tables and never calls Airsend: it does not read Airsend's `public.mail_accounts`
+  or `account_settings`, does not copy Airsend mailboxes into CalDev and ignores `AIRSEND_INTERNAL_URL` and
+  `AIRSEND_MCP_INTROSPECT_URL` (with a warning when they are set).
+- **Standalone MCP API keys** (`GET`/`POST /api/mcp-keys`, `DELETE /api/mcp-keys/:id`, migration
+  `014`): users create `as_mcp_` keys for Claude Code, Cursor and scripts. They are stored hashed in
+  `caldev.mcp_keys` and checked in CalDev's database without a cache. Only served in standalone mode.
+
+### Changed
+- `MCP_AUTHORIZATION_SERVERS` defaults to `https://api.airsend.in` in airsend mode (none in
+  standalone). An empty value still advertises none.
+- `docker-compose.example.yml` runs with `CALDEV_MODE=standalone`.
+
+### Removed
+- `MCP_API_KEY_PREFIX`: MCP API keys always start with `as_mcp_`, in both modes.
+
 ## 1.2.0 — 2026-12-24
 
 ### Added

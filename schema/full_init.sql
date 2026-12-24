@@ -86,6 +86,21 @@ CREATE TABLE IF NOT EXISTS api_keys (
 
 CREATE INDEX IF NOT EXISTS idx_caldev_api_keys_owner ON api_keys(lower(owner_email));
 
+-- Personal MCP API keys (as_mcp_...) issued by CalDev in standalone mode, sent as Authorization: Bearer on /mcp (014)
+CREATE TABLE IF NOT EXISTS mcp_keys (
+    id            UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
+    user_id       INTEGER      NOT NULL,          -- references mail_accounts(id)
+    label         VARCHAR(255) NOT NULL DEFAULT '',
+    key_prefix    VARCHAR(16)  NOT NULL,          -- first characters, to recognise a key in lists
+    key_hash      CHAR(64)     NOT NULL UNIQUE,   -- hex SHA-256 of the full key
+    created_at    TIMESTAMPTZ  NOT NULL DEFAULT NOW(),
+    expires_at    TIMESTAMPTZ,                    -- NULL = never
+    last_used_at  TIMESTAMPTZ,
+    revoked_at    TIMESTAMPTZ
+);
+
+CREATE INDEX IF NOT EXISTS idx_caldev_mcp_keys_user ON mcp_keys(user_id);
+
 -- ============================================================
 -- Calendars
 -- ============================================================

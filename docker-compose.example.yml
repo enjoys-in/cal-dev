@@ -58,6 +58,8 @@ services:
     environment:
       SERVER_HOST: "0.0.0.0"
       SERVER_PORT: "8443"
+      # No Airsend: CalDev's own tables only, MCP keys from /api/mcp-keys.
+      CALDEV_MODE: ${CALDEV_MODE:-standalone}
       # Links in emails, feeds and the JMAP session.
       CALDEV_PUBLIC_URL: ${CALDEV_PUBLIC_URL:-http://localhost:8443}
       # The server creates its schema and runs every migration on start.

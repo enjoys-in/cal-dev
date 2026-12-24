@@ -12,6 +12,8 @@ import (
 
 // Config holds all configuration for the server.
 type Config struct {
+	// Mode is CALDEV_MODE: ModeAirsend (default) or ModeStandalone.
+	Mode     string
 	Server   ServerConfig
 	Database DatabaseConfig
 	Redis    RedisConfig // Valkey-compatible (wire protocol == Redis)
@@ -26,6 +28,20 @@ type Config struct {
 	Brand    BrandConfig
 }
 
+// Modes (CALDEV_MODE).
+const (
+	// ModeAirsend: linked to Airsend. Airsend mailboxes become accounts (public.mail_accounts),
+	// invitations of those accounts go through airsend-api (AIRSEND_INTERNAL_*), and personal MCP
+	// API keys are created in Airsend and checked with it.
+	ModeAirsend = "airsend"
+	// ModeStandalone: CalDev on its own. Airsend's tables and AIRSEND_* settings are not used;
+	// personal MCP API keys are created with /api/mcp-keys and checked in CalDev's database.
+	ModeStandalone = "standalone"
+)
+
+// Standalone reports whether CalDev runs without Airsend (CALDEV_MODE=standalone).
+func (c *Config) Standalone() bool { return c.Mode == ModeStandalone }
+
 // MCPConfig controls the Model Context Protocol endpoint (/mcp), which lets AI clients use the
 // calendar with the account's Airsend JWT (the same token as JMAP).
 type MCPConfig struct {
@@ -33,7 +49,8 @@ type MCPConfig struct {
 	Enabled bool
 	// AuthorizationServers are the OAuth authorization server issuer URLs advertised in the
 	// protected-resource metadata (RFC 9728), comma-separated in MCP_AUTHORIZATION_SERVERS —
-	// airsend-api, which issues the Airsend JWTs. Empty: none advertised; clients must then be
+	// airsend-api, which issues the Airsend JWTs. Default DefaultMCPAuthorizationServer in airsend
+	// mode, none in standalone; set empty to advertise none. Empty: none advertised; clients must then be
 	// given a token directly (Authorization: Bearer <jwt>). OAuth access tokens must carry one
 	// of these as their iss. They are signed with a key derived from AUTH_JWT_SECRET
 	// (mcpserver.AccessTokenKey), so there is no separate secret to configure.
@@ -45,9 +62,6 @@ type MCPConfig struct {
 	// HMAC-SHA256(AUTH_JWT_SECRET, label) (MCP_ACCESS_TOKEN_KEY_LABEL). Must match the
 	// authorization server. Default DefaultAccessTokenKeyLabel.
 	AccessTokenKeyLabel string
-	// APIKeyPrefix starts every personal MCP API key (MCP_API_KEY_PREFIX). Set it empty to
-	// refuse API keys. Default DefaultAPIKeyPrefix.
-	APIKeyPrefix string
 }
 
 // BrandConfig is the product name shown in emails, .ics files and to MCP clients.
@@ -69,7 +83,9 @@ const (
 	DefaultBrandPoweredBy      = "Enjoys"                      // BRAND_POWERED_BY
 	DefaultBrandURL            = "https://airsend.in"          // BRAND_URL
 	DefaultAccessTokenKeyLabel = "airsend:mcp:access-token:v1" // MCP_ACCESS_TOKEN_KEY_LABEL
-	DefaultAPIKeyPrefix        = "as_mcp_"                     // MCP_API_KEY_PREFIX
+	// DefaultMCPAuthorizationServer is advertised to MCP clients in airsend mode
+	// (MCP_AUTHORIZATION_SERVERS; set it empty to advertise none). Standalone has no default.
+	DefaultMCPAuthorizationServer = "https://api.airsend.in"
 	// DefaultCORSOrigins are allowed besides CORS_ALLOWED_ORIGINS (CORS_DEFAULT_ORIGINS; set it
 	// empty to allow only CORS_ALLOWED_ORIGINS and the local dev ports).
 	DefaultCORSOrigins = "https://airsend.in,https://calender.airsend.in"
@@ -238,6 +254,7 @@ func (s *ServerConfig) PublicURL() string {
 // Load reads configuration from environment variables with sensible defaults.
 func Load() *Config {
 	c := &Config{
+		Mode: strings.ToLower(strings.TrimSpace(envStr("CALDEV_MODE", ModeAirsend))),
 		Server: ServerConfig{
 			Host:            envStr("SERVER_HOST", "0.0.0.0"),
 			Port:            envInt("SERVER_PORT", 8443),
@@ -308,7 +325,6 @@ func Load() *Config {
 			AuthorizationServers: envList("MCP_AUTHORIZATION_SERVERS"),
 			IntrospectURL:        envStr("AIRSEND_MCP_INTROSPECT_URL", ""),
 			AccessTokenKeyLabel:  envStr("MCP_ACCESS_TOKEN_KEY_LABEL", DefaultAccessTokenKeyLabel),
-			APIKeyPrefix:         strings.TrimSpace(envOpt("MCP_API_KEY_PREFIX", DefaultAPIKeyPrefix)),
 		},
 		Brand: BrandConfig{
 			Name:      BrandText(envStr("BRAND_NAME", DefaultBrandName), DefaultBrandName),
@@ -326,6 +342,13 @@ func Load() *Config {
 	if c.Worker.Concurrency <= 0 {
 		log.Printf("config: WARNING WORKER_CONCURRENCY=%d is not positive, using 1", c.Worker.Concurrency)
 		c.Worker.Concurrency = 1
+	}
+	if c.Standalone() {
+		// Standalone never talks to Airsend: no mail route, no MCP key checks.
+		c.Airsend = AirsendConfig{}
+		c.MCP.IntrospectURL = ""
+	} else if _, set := os.LookupEnv("MCP_AUTHORIZATION_SERVERS"); !set {
+		c.MCP.AuthorizationServers = []string{DefaultMCPAuthorizationServer}
 	}
 	return c
 }
@@ -368,6 +391,17 @@ func (c *Config) Validate() (fatal, warnings []string) {
 	}
 	if u := strings.ToLower(os.Getenv("CALDEV_PUBLIC_URL")); u != "" && (strings.Contains(u, "://localhost") || strings.Contains(u, "://127.0.0.1") || strings.Contains(u, "://[::1]")) {
 		warnings = append(warnings, "CALDEV_PUBLIC_URL points at localhost: links in emails and feeds will not work for other people")
+	}
+	switch c.Mode {
+	case ModeAirsend, "":
+	case ModeStandalone:
+		for _, k := range []string{"AIRSEND_INTERNAL_URL", "AIRSEND_MCP_INTROSPECT_URL"} {
+			if os.Getenv(k) != "" {
+				warnings = append(warnings, k+" is ignored: CALDEV_MODE=standalone does not use Airsend")
+			}
+		}
+	default:
+		fatal = append(fatal, "CALDEV_MODE="+c.Mode+" is not valid: use airsend or standalone")
 	}
 	if c.Airsend.InternalURL != "" && (c.Airsend.Token == "" || c.Airsend.Secret == "") {
 		fatal = append(fatal, "AIRSEND_INTERNAL_URL is set but AIRSEND_INTERNAL_TOKEN or AIRSEND_INTERNAL_SECRET is empty")

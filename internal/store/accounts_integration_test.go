@@ -282,7 +282,7 @@ func TestFullInitThenServerStartup(t *testing.T) {
 		"migrations/007_onboarding_api_keys.sql", "migrations/008_mail_accounts_email_lower.sql",
 		"migrations/009_drop_table_prefix.sql", "migrations/010_caldev_mail_accounts.sql",
 		"migrations/011_sync_token_prefix.sql", "migrations/012_initial_sync_token.sql",
-		"migrations/013_calendar_mail_delivery.sql",
+		"migrations/013_calendar_mail_delivery.sql", "migrations/014_mcp_keys.sql",
 	}
 	read := func(f string) ([]byte, error) { return os.ReadFile(filepath.Join("..", "..", f)) }
 	quiet := func(string, ...any) {}

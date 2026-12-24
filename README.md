@@ -238,6 +238,7 @@ All configuration via environment variables. See `.env.example` for the full lis
 
 | Variable | Default | Description |
 |---|---|---|
+| `CALDEV_MODE` | `airsend` | `airsend`: runs with Airsend (mail accounts, mail relay, `as_mcp_` keys checked by airsend-api). `standalone`: uses only CalDev's own tables and never calls Airsend; users create `as_mcp_` keys at `/api/mcp-keys`, checked in CalDev's database |
 | `SERVER_PORT` | `8443` | HTTP listen port |
 | `DB_HOST` | `localhost` | PostgreSQL host |
 | `DB_SCHEMA` | `caldev` | CalDev's own schema, first on `search_path` (then `public`). On start, CalDev objects an older version left in `public` are moved into it (`ALTER … SET SCHEMA`: data kept, nothing dropped) |
@@ -260,10 +261,9 @@ All configuration via environment variables. See `.env.example` for the full lis
 | `AVAILABILITY_ORG_VISIBLE` | `false` | Let users with the same non-empty `mail_accounts.tenant_name` see each other's free/busy without an explicit share. Only enable if `tenant_name` really identifies an organisation |
 | `SSE_HEARTBEAT_SECONDS` | `20` | Keep-alive interval for `/jmap/eventsource` |
 | `MCP_ENABLED` | `true` | Serve the MCP endpoint `/mcp` and its OAuth protected-resource metadata |
-| `MCP_AUTHORIZATION_SERVERS` | — | Comma-separated OAuth authorization server issuer URLs advertised to MCP clients and accepted as the `iss` of access tokens, e.g. `https://api.airsend.in` |
-| `AIRSEND_MCP_INTROSPECT_URL` | derived from `AIRSEND_INTERNAL_URL` | airsend-api route that checks `as_mcp_` API keys |
+| `MCP_AUTHORIZATION_SERVERS` | `https://api.airsend.in` (airsend mode), none (standalone) | Comma-separated OAuth authorization server issuer URLs: listed as `authorization_servers` in `/.well-known/oauth-protected-resource/mcp` and accepted as the `iss` of OAuth access tokens. Set it to an empty value to advertise none |
+| `AIRSEND_MCP_INTROSPECT_URL` | derived from `AIRSEND_INTERNAL_URL` | airsend-api route that checks `as_mcp_` API keys (airsend mode only) |
 | `MCP_ACCESS_TOKEN_KEY_LABEL` | `airsend:mcp:access-token:v1` | Label of the OAuth access-token key, `HMAC-SHA256(AUTH_JWT_SECRET, label)`. Must match the authorization server |
-| `MCP_API_KEY_PREFIX` | `as_mcp_` | Prefix of personal MCP API keys. Set it to an empty value to refuse API keys |
 | `BRAND_NAME` | `Airsend` | Product name: email footer "Sent with <name> Calendar", `.ics` `PRODID` `-//<name>//Calendar//EN`, MCP server "<name> Calendar" |
 | `BRAND_POWERED_BY` | `Enjoys` | "Powered by <value>" in the email footer and the MCP server description. Empty value: left out |
 | `BRAND_URL` | `https://airsend.in` | Website shown to MCP clients. Empty value: none |
@@ -310,6 +310,16 @@ PATCH  /api/app-passwords/:id  → Rename or change password
 DELETE /api/app-passwords/:id  → Revoke app password
 ```
 
+### MCP API Keys (standalone only)
+```
+GET    /api/mcp-keys/      → List your MCP keys (never the key text)
+POST   /api/mcp-keys/      → Create a key {"label": "...", "expires_in_days": 90}; the key is shown once
+DELETE /api/mcp-keys/:id   → Revoke a key
+```
+Only served with `CALDEV_MODE=standalone` (`404` otherwise: in airsend mode keys are made in Airsend Settings). Keys
+start with `as_mcp_`, are stored hashed in `caldev.mcp_keys` and checked in CalDev's database, with no cache, so a
+revoked key stops working at once. `expires_in_days`: 0–3650, 0 or missing = never. At most 20 active keys per user.
+
 ### User Onboarding
 ```
 POST /api/users/onboard   (alias: /api/calendar/onboard)   {"email": "...", "name": "..."}
@@ -348,12 +358,14 @@ OAuth authorization server; CalDev only checks credentials. `Authorization: Bear
 | Credential | Who uses it | Checked |
 |---|---|---|
 | OAuth access token (JWT, `typ: at+jwt`) | Claude, ChatGPT and other apps with a connector screen: they register, the user signs in and clicks Allow on `airsend.in/v2/oauth/authorize`, and the app renews the 1-hour token with its refresh token | Locally: signature with a key derived from `AUTH_JWT_SECRET` and `MCP_ACCESS_TOKEN_KEY_LABEL` (never the login secret itself), `iss` in `MCP_AUTHORIZATION_SERVERS`, `aud` = `<CALDEV_PUBLIC_URL>/mcp`, scope `calendar` |
-| Personal API key (`as_mcp_...`; prefix `MCP_API_KEY_PREFIX`) | Claude Code, Cursor, scripts: created in Airsend Settings → AI connectors | With airsend-api (`/api/v1/internal/mcp/introspect`, signed with `AIRSEND_INTERNAL_TOKEN`/`_SECRET`), cached 60 s |
+| Personal API key (`as_mcp_...`) | Claude Code, Cursor, scripts: created in Airsend Settings → AI connectors | With airsend-api (`/api/v1/internal/mcp/introspect`, signed with `AIRSEND_INTERNAL_TOKEN`/`_SECRET`), cached 60 s |
+| Personal API key (`as_mcp_...`), standalone | Same, created with `POST /api/mcp-keys` | In CalDev's database (`caldev.mcp_keys`), not cached; Airsend is never called |
 | Airsend login JWT | Development, direct use | As in JMAP |
 
 Every credential must also map to an active CalDev account. Without a valid one the answer is `401` with
 `WWW-Authenticate: Bearer resource_metadata="<CALDEV_PUBLIC_URL>/.well-known/oauth-protected-resource/mcp"`, whose
-`authorization_servers` come from `MCP_AUTHORIZATION_SERVERS`.
+`authorization_servers` come from `MCP_AUTHORIZATION_SERVERS` (default `https://api.airsend.in` in airsend mode, none in
+standalone, where clients connect with an API key).
 
 Tools: `get_current_user`, `list_calendars`, `list_events`, `get_event`, `create_event`, `update_event`,
 `delete_event`, `get_availability`. They run through the JMAP methods, so invitations, updates and cancellations are
