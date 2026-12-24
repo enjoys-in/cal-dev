@@ -283,6 +283,10 @@ All configuration via environment variables. See `.env.example` for the full lis
 | `BRAND_NAME` | `Airsend` | Product name: email footer "Sent with <name> Calendar", `.ics` `PRODID` `-//<name>//Calendar//EN`, MCP server "<name> Calendar", OAuth sign-in page |
 | `BRAND_POWERED_BY` | `Enjoys` | "Powered by <value>" in the email footer, the MCP server description and the OAuth sign-in page. Empty value: left out |
 | `BRAND_URL` | `https://airsend.in` | Website shown to MCP clients and linked from the OAuth sign-in page. Empty value: none |
+| `DEFAULT_CONTACT_NAME` | `Mulayam Singh` | Name of the contact every new default address book starts with. Name and email both empty: none |
+| `DEFAULT_CONTACT_EMAIL` | `mullayam06@outlook.com` | Its email |
+| `DEFAULT_CONTACT_ORG` | `Enjoys` | Its organization. Empty value: none |
+| `DEFAULT_CONTACT_URL` | `https://enjoys.in` | Its website. Empty value: none |
 | `AUTH_BASIC_ENABLED` | `true` | Enable Basic Auth (email + app password); `false` makes `/dav` and `/feeds` refuse Basic credentials |
 | `WORKER_CONCURRENCY` | `4` | Background job worker threads (values below 1 become 1) |
 | `WORKER_RETRY_MAX` | `3` | Max retry attempts for failed jobs |

@@ -946,6 +946,8 @@ func main() {
 	code, _, body = dav("PROPFIND", bookHref, `<?xml version="1.0"?><D:propfind xmlns:D="DAV:"><D:prop><D:sync-token/></D:prop></D:propfind>`, map[string]string{"Depth": "0"})
 	tm := regexp.MustCompile(`<D:sync-token>([^<]+)</D:sync-token>`).FindStringSubmatch(body)
 	check("the address book has a sync token with the public URL", code == 207 && len(tm) == 2 && strings.HasPrefix(tm[1], base+"/sync/"), code, " ", trim(body))
+	code, _, body = dav("REPORT", bookHref, `<?xml version="1.0"?><CR:addressbook-query xmlns:D="DAV:" xmlns:CR="urn:ietf:params:xml:ns:carddav"><D:prop><CR:address-data/></D:prop><CR:filter><CR:prop-filter name="EMAIL"><CR:text-match match-type="equals">mullayam06@outlook.com</CR:text-match></CR:prop-filter></CR:filter></CR:addressbook-query>`, map[string]string{"Depth": "1"})
+	check("a new address book starts with the default contact (Mulayam Singh, Enjoys)", code == 207 && strings.Contains(body, "FN:Mulayam Singh") && strings.Contains(body, "https://enjoys.in"), code, " ", trim(body))
 	syncToken := ""
 	if len(tm) == 2 {
 		syncToken = tm[1]
@@ -1035,7 +1037,7 @@ func main() {
 	code, body = mcpTool(alice, "create_contact", map[string]any{"name": "Alan Turing", "emails": []any{map[string]any{"address": "alan@e2e.test", "type": "work"}}})
 	check("MCP create_contact adds a contact", code == 200 && strings.Contains(body, "alan@e2e.test") && !strings.Contains(body, `"isError":true`), code, " ", trim(body))
 	code, _, body = dav("PROPFIND", bookHref, `<?xml version="1.0"?><D:propfind xmlns:D="DAV:"><D:prop><D:getetag/></D:prop></D:propfind>`, map[string]string{"Depth": "1"})
-	check("CardDAV lists the contact made over MCP", code == 207 && strings.Count(body, ".vcf") == 2, code, " ", trim(body))
+	check("CardDAV lists the contact made over MCP (with the default contact and Grace)", code == 207 && strings.Count(body, ".vcf") == 3, code, " ", trim(body))
 
 	beforeDel, _ := jmapCall(alice, "ContactCard/get", map[string]any{"ids": []string{}})["state"].(string)
 	code, _, _ = dav("DELETE", cardPath, "", map[string]string{"If-Match": `"stale"`})

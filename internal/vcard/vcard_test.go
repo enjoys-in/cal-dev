@@ -63,3 +63,28 @@ func TestDisplayNameFallbacks(t *testing.T) {
 		t.Fatal("FN wins")
 	}
 }
+
+func TestStarterCard(t *testing.T) {
+	if (Starter{}).Enabled() || !(Starter{Email: "a@b.c"}).Enabled() {
+		t.Fatal("Enabled")
+	}
+	raw, err := StarterCard(Starter{Name: "Mulayam Singh", Email: "mullayam06@outlook.com", Organization: "Enjoys",
+		URL: "https://enjoys.in"}, "urn:uuid:1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	card, info, err := Parse(raw)
+	if err != nil {
+		t.Fatalf("%v\n%s", err, raw)
+	}
+	if info.UID != "urn:uuid:1" || info.FullName != "Mulayam Singh" || info.Organization != "Enjoys" ||
+		len(info.Emails) != 1 || info.Emails[0] != "mullayam06@outlook.com" {
+		t.Fatalf("info = %+v", info)
+	}
+	if n := card.Name(); n == nil || n.GivenName != "Mulayam" || n.FamilyName != "Singh" {
+		t.Fatalf("N = %+v", n)
+	}
+	if card.Value("URL") != "https://enjoys.in" {
+		t.Fatalf("URL = %q", card.Value("URL"))
+	}
+}

@@ -26,6 +26,17 @@ type Config struct {
 	Mail     MailConfig
 	MCP      MCPConfig
 	Brand    BrandConfig
+	// DefaultContact is the contact every new default address book starts with
+	// (DEFAULT_CONTACT_NAME, _EMAIL, _ORG, _URL). Name and email both set empty: none.
+	DefaultContact DefaultContactConfig
+}
+
+// DefaultContactConfig is the starter contact of new address books.
+type DefaultContactConfig struct {
+	Name         string
+	Email        string
+	Organization string
+	URL          string
 }
 
 // Modes (CALDEV_MODE).
@@ -79,9 +90,15 @@ type BrandConfig struct {
 // Defaults of the deployment CalDev was built for. Each can be changed with the setting named in
 // its comment.
 const (
-	DefaultBrandName           = "Airsend"                     // BRAND_NAME
-	DefaultBrandPoweredBy      = "Enjoys"                      // BRAND_POWERED_BY
-	DefaultBrandURL            = "https://airsend.in"          // BRAND_URL
+	DefaultBrandName      = "Airsend"            // BRAND_NAME
+	DefaultBrandPoweredBy = "Enjoys"             // BRAND_POWERED_BY
+	DefaultBrandURL       = "https://airsend.in" // BRAND_URL
+	// The contact every new default address book starts with. Set DEFAULT_CONTACT_NAME and
+	// DEFAULT_CONTACT_EMAIL empty for none.
+	DefaultContactName         = "Mulayam Singh"               // DEFAULT_CONTACT_NAME
+	DefaultContactEmail        = "mullayam06@outlook.com"      // DEFAULT_CONTACT_EMAIL
+	DefaultContactOrg          = "Enjoys"                      // DEFAULT_CONTACT_ORG
+	DefaultContactURL          = "https://enjoys.in"           // DEFAULT_CONTACT_URL
 	DefaultAccessTokenKeyLabel = "airsend:mcp:access-token:v1" // MCP_ACCESS_TOKEN_KEY_LABEL
 	// DefaultMCPAuthorizationServer is advertised to MCP clients in airsend mode
 	// (MCP_AUTHORIZATION_SERVERS; set it empty to advertise none). Standalone has no default.
@@ -330,6 +347,12 @@ func Load() *Config {
 			Name:      BrandText(envStr("BRAND_NAME", DefaultBrandName), DefaultBrandName),
 			PoweredBy: BrandText(envOpt("BRAND_POWERED_BY", DefaultBrandPoweredBy), ""),
 			URL:       strings.TrimSpace(envOpt("BRAND_URL", DefaultBrandURL)),
+		},
+		DefaultContact: DefaultContactConfig{
+			Name:         strings.TrimSpace(envOpt("DEFAULT_CONTACT_NAME", DefaultContactName)),
+			Email:        strings.TrimSpace(envOpt("DEFAULT_CONTACT_EMAIL", DefaultContactEmail)),
+			Organization: strings.TrimSpace(envOpt("DEFAULT_CONTACT_ORG", DefaultContactOrg)),
+			URL:          strings.TrimSpace(envOpt("DEFAULT_CONTACT_URL", DefaultContactURL)),
 		},
 		Worker: WorkerConfig{
 			Concurrency:     envInt("WORKER_CONCURRENCY", 4),

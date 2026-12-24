@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/enjoys-in/cal-dev/internal/models"
+	"github.com/enjoys-in/cal-dev/internal/vcard"
 )
 
 func TestContactsStore(t *testing.T) {
@@ -162,6 +163,68 @@ func TestContactsStore(t *testing.T) {
 func mustBook(t *testing.T, s *Store, id string) *models.AddressBook {
 	t.Helper()
 	b, err := s.GetAddressBook(context.Background(), 51, id)
+	if err != nil || b == nil {
+		t.Fatalf("book %s: %v", id, err)
+	}
+	return b
+}
+
+func TestStarterContact(t *testing.T) {
+	s := newSyncTestStore(t)
+	ctx := context.Background()
+	mustExec(t, s.db, `INSERT INTO mail_accounts (id, email, name, status) VALUES (61, 'cy@contacts.test', 'Cy', 'ACTIVE'), (62, 'di@contacts.test', 'Di', 'ACTIVE')`)
+	s.SetStarterContact(vcard.Starter{Name: "Mulayam Singh", Email: "mullayam06@outlook.com", Organization: "Enjoys", URL: "https://enjoys.in"})
+
+	book, err := s.EnsureDefaultAddressBook(ctx, 61, 61)
+	if err != nil {
+		t.Fatal(err)
+	}
+	list, err := s.ListContacts(ctx, 61, book.ID)
+	if err != nil || len(list) != 1 {
+		t.Fatalf("contacts in a new default book: %d %v", len(list), err)
+	}
+	c := list[0]
+	if c.FullName != "Mulayam Singh" || c.Organization != "Enjoys" || len(c.Emails) != 1 || c.Emails[0] != "mullayam06@outlook.com" ||
+		c.ResourceName != c.ID || c.UID != "urn:uuid:"+c.ID || !strings.Contains(c.RawVCard, "URL:https://enjoys.in") {
+		t.Fatalf("starter = %+v\n%s", c, c.RawVCard)
+	}
+	// The returned book carries the tokens renewed by the contact's change-log row.
+	if cur := mustBookOf(t, s, 61, book.ID); cur.SyncToken != book.SyncToken || cur.CTag != book.CTag {
+		t.Fatalf("book tokens out of date: %+v vs %+v", book, cur)
+	}
+	if chs, err := s.GetContactSyncChanges(ctx, 61, book.ID, ""); err != nil || len(chs) != 1 {
+		t.Fatalf("initial sync: %d %v", len(chs), err)
+	}
+
+	// Only new default books get it: once deleted it stays deleted, and other books start empty.
+	if ok, _ := s.DeleteContactByID(ctx, 61, c.ID); !ok {
+		t.Fatal("delete starter")
+	}
+	if again, _ := s.EnsureDefaultAddressBook(ctx, 61, 61); again.ID != book.ID {
+		t.Fatal("second default book")
+	}
+	if list, _ := s.ListContacts(ctx, 61, book.ID); len(list) != 0 {
+		t.Fatalf("starter came back: %d", len(list))
+	}
+	other := &models.AddressBook{TenantID: 61, UserID: 61, Name: "Work"}
+	if err := s.CreateAddressBook(ctx, other); err != nil {
+		t.Fatal(err)
+	}
+	if list, _ := s.ListContacts(ctx, 61, other.ID); len(list) != 0 {
+		t.Fatalf("a non-default book got the starter: %d", len(list))
+	}
+
+	// Turned off: no contact.
+	s.SetStarterContact(vcard.Starter{})
+	book2, _ := s.EnsureDefaultAddressBook(ctx, 62, 62)
+	if list, _ := s.ListContacts(ctx, 62, book2.ID); len(list) != 0 {
+		t.Fatalf("starter added while off: %d", len(list))
+	}
+}
+
+func mustBookOf(t *testing.T, s *Store, tenant int, id string) *models.AddressBook {
+	t.Helper()
+	b, err := s.GetAddressBook(context.Background(), tenant, id)
 	if err != nil || b == nil {
 		t.Fatalf("book %s: %v", id, err)
 	}

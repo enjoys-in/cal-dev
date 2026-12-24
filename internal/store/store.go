@@ -14,6 +14,7 @@ import (
 	"github.com/enjoys-in/cal-dev/internal/driver"
 	"github.com/enjoys-in/cal-dev/internal/models"
 	"github.com/enjoys-in/cal-dev/internal/recurrence"
+	"github.com/enjoys-in/cal-dev/internal/vcard"
 	"github.com/google/uuid"
 	"github.com/lib/pq"
 	_ "github.com/lib/pq"
@@ -28,6 +29,8 @@ type Store struct {
 	// publicURL is CALDEV_PUBLIC_URL: new address books' sync tokens start with "<publicURL>/sync/"
 	// (empty: the legacy placeholder prefix). See SetPublicURL.
 	publicURL string
+	// starter is the contact new default address books start with. See SetStarterContact.
+	starter vcard.Starter
 }
 
 // SetPublicURL sets the public base URL that new address books' sync tokens are prefixed with.

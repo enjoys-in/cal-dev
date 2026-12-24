@@ -34,6 +34,7 @@ import (
 	"github.com/enjoys-in/cal-dev/internal/smtp"
 	"github.com/enjoys-in/cal-dev/internal/store"
 	extsync "github.com/enjoys-in/cal-dev/internal/sync"
+	"github.com/enjoys-in/cal-dev/internal/vcard"
 	"github.com/enjoys-in/cal-dev/internal/version"
 	"github.com/gofiber/fiber/v2"
 	"github.com/gofiber/fiber/v2/middleware/adaptor"
@@ -84,6 +85,7 @@ func main() {
 	}
 	db.SetDirectory(drv.Directory())
 	db.SetPublicURL(cfg.Server.PublicURL())
+	db.SetStarterContact(vcard.Starter(cfg.DefaultContact)) // DEFAULT_CONTACT_*: new address books start with it
 	log.Printf("Mode: %s (accounts from a host directory: %v, mail relay: %v, MCP API keys: %s)",
 		drv.Name(), drv.Directory() != nil, drv.MailRelay() != nil, describeKeys(drv.MCPKeys()))
 

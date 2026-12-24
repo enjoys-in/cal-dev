@@ -11,6 +11,7 @@ import (
 	"strings"
 
 	"github.com/enjoys-in/cal-dev/internal/models"
+	"github.com/enjoys-in/cal-dev/internal/vcard"
 	"github.com/google/uuid"
 	"github.com/lib/pq"
 )
@@ -142,7 +143,47 @@ func (s *Store) EnsureDefaultAddressBook(ctx context.Context, tenantID, userID i
 		b.ID, tenantID, userID, b.Name, b.CTag, b.SyncToken).Scan(&b.CreatedAt, &b.UpdatedAt); err != nil {
 		return nil, err
 	}
+	if s.starter.Enabled() {
+		if err := s.addStarterContact(ctx, tx, b); err != nil {
+			return nil, err
+		}
+		// the contact's change-log trigger renewed both
+		if err := tx.QueryRowContext(ctx, `SELECT ctag, sync_token FROM address_books WHERE id = $1`, b.ID).
+			Scan(&b.CTag, &b.SyncToken); err != nil {
+			return nil, err
+		}
+	}
 	return b, tx.Commit()
+}
+
+// SetStarterContact sets the contact every new default address book starts with
+// (DEFAULT_CONTACT_*; the zero value: none). Call it once at startup, before serving.
+func (s *Store) SetStarterContact(c vcard.Starter) { s.starter = c }
+
+// addStarterContact puts the starter contact in a new default address book, in its transaction.
+func (s *Store) addStarterContact(ctx context.Context, tx *sql.Tx, b *models.AddressBook) error {
+	id := uuid.NewString()
+	raw, err := vcard.StarterCard(s.starter, "urn:uuid:"+id)
+	if err != nil {
+		return err
+	}
+	_, info, err := vcard.Parse(raw)
+	if err != nil {
+		return fmt.Errorf("starter contact: %w", err)
+	}
+	if info.Emails == nil {
+		info.Emails = []string{}
+	}
+	if info.Phones == nil {
+		info.Phones = []string{}
+	}
+	_, err = tx.ExecContext(ctx, `
+		INSERT INTO contacts (id, tenant_id, user_id, address_book_id, uid, resource_name, full_name, organization,
+			emails, phones, etag, raw_vcard, size_bytes)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)`,
+		id, b.TenantID, b.UserID, b.ID, info.UID, id, info.FullName, info.Organization,
+		pq.Array(info.Emails), pq.Array(info.Phones), ContactETag(string(raw)), string(raw), len(raw))
+	return err
 }
 
 // UpdateAddressBook saves name, description, sort order and the default flag. Making one address

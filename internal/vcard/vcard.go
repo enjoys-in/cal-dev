@@ -109,3 +109,49 @@ func Encode(card Card) ([]byte, error) {
 	}
 	return b.Bytes(), nil
 }
+
+// Starter is the contact every new default address book starts with (DEFAULT_CONTACT_*). The zero
+// value, or one without a name and an email, means none.
+type Starter struct {
+	Name         string
+	Email        string
+	Organization string
+	URL          string
+}
+
+// Enabled reports whether there is a starter contact to add.
+func (s Starter) Enabled() bool {
+	return strings.TrimSpace(s.Name) != "" || strings.TrimSpace(s.Email) != ""
+}
+
+// StarterCard writes the starter contact as a vCard 4.0 with the given UID. The last word of the
+// name is taken as the family name.
+func StarterCard(s Starter, uid string) ([]byte, error) {
+	clean := func(v string) string { return strings.TrimSpace(strings.NewReplacer("\r", " ", "\n", " ").Replace(v)) }
+	name, email, org, url := clean(s.Name), clean(s.Email), clean(s.Organization), clean(s.URL)
+	card := Card{}
+	card.SetValue(govcard.FieldVersion, "4.0")
+	card.SetValue(govcard.FieldUID, uid)
+	card.SetValue(govcard.FieldKind, "individual")
+	if name == "" {
+		name = email
+	}
+	card.SetValue(govcard.FieldFormattedName, name)
+	if parts := strings.Fields(clean(s.Name)); len(parts) > 0 {
+		n := &govcard.Name{FamilyName: parts[len(parts)-1]}
+		if len(parts) > 1 {
+			n.GivenName = strings.Join(parts[:len(parts)-1], " ")
+		}
+		card.SetName(n)
+	}
+	if email != "" {
+		card.Add(govcard.FieldEmail, &govcard.Field{Value: email, Params: govcard.Params{govcard.ParamType: {"work"}}})
+	}
+	if org != "" {
+		card.SetValue(govcard.FieldOrganization, org)
+	}
+	if url != "" {
+		card.SetValue(govcard.FieldURL, url)
+	}
+	return Encode(card)
+}
