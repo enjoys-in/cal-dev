@@ -59,11 +59,13 @@ type Authenticator interface {
 
 // Config of the server.
 type Config struct {
-	Issuer   string // CALDEV_PUBLIC_URL, no trailing slash
-	Resource string // the MCP endpoint URL, the only audience
-	Scope    string // granted scope, "calendar"
-	Key      []byte // access-token signing key (mcpserver.AccessTokenKeyWithLabel)
-	Product  string // shown on the consent page, e.g. "Airsend Calendar"
+	Issuer    string // CALDEV_PUBLIC_URL, no trailing slash
+	Resource  string // the MCP endpoint URL, the only audience
+	Scope     string // granted scope, "calendar"
+	Key       []byte // access-token signing key (mcpserver.AccessTokenKeyWithLabel)
+	Product   string // shown on the consent page, e.g. "Airsend Calendar"
+	PoweredBy string // "Powered by <value>" under the page (BRAND_POWERED_BY), empty: left out
+	BrandURL  string // the product name links here (BRAND_URL), empty: no link
 
 	AccessTTL  time.Duration // default 1 hour
 	RefreshTTL time.Duration // default 30 days, renewed on every refresh

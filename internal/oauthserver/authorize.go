@@ -159,6 +159,8 @@ func (s *Server) authorizeSubmit(c *fiber.Ctx) error {
 
 type pageData struct {
 	Product     string
+	PoweredBy   string
+	BrandURL    string
 	Fatal       string // an error page instead of the form
 	ClientName  string
 	Destination string
@@ -210,6 +212,7 @@ func destination(redirect string) string {
 }
 
 func (s *Server) render(c *fiber.Ctx, status int, d pageData) error {
+	d.Product, d.PoweredBy, d.BrandURL = s.cfg.Product, s.cfg.PoweredBy, s.cfg.BrandURL
 	// Inline CSS only; no form-action, because the answer redirects to the app.
 	c.Set("Content-Security-Policy", "default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'")
 	c.Set("Cache-Control", "no-store")
@@ -234,6 +237,8 @@ main{background:#fff;border:1px solid #d8dee4;border-radius:12px;padding:28px;ma
 h1{font-size:20px;margin:0 0 12px}
 p{line-height:1.45;margin:0 0 14px}
 .muted{color:#59636e;font-size:14px}
+.footer{color:#59636e;font-size:12px;text-align:center;margin:20px 0 0}
+.footer a{color:inherit}
 label{display:block;font-size:14px;font-weight:600;margin:12px 0 4px}
 input[type=email],input[type=password]{width:100%;box-sizing:border-box;padding:9px 10px;border:1px solid #d1d9e0;border-radius:6px;font-size:15px}
 .error{background:#ffebe9;border:1px solid #ffcecb;color:#82071e;border-radius:6px;padding:8px 10px;font-size:14px}
@@ -266,6 +271,7 @@ button.allow{background:#1f6feb;border-color:#1f6feb;color:#fff;font-weight:600}
 </div>
 </form>
 {{end}}
+<p class="footer">{{if .BrandURL}}<a href="{{.BrandURL}}">{{.Product}}</a>{{else}}{{.Product}}{{end}}{{if .PoweredBy}} · Powered by {{.PoweredBy}}{{end}}</p>
 </main>
 </body>
 </html>`))

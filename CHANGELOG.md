@@ -22,6 +22,8 @@ bump it and add an entry here in the same commit.
   sign-in page with email + app password, and the app gets 1-hour access tokens and rotating
   30-day refresh tokens (PKCE S256 required; reusing a code or a replaced refresh token ends the
   sign-in). Users see and disconnect apps at `/api/oauth-apps`.
+- Standalone carries the same branding as airsend mode (defaults Airsend, powered by Enjoys): emails,
+  `.ics`, MCP and the OAuth sign-in page.
 
 ### Changed
 - `MCP_AUTHORIZATION_SERVERS` defaults to `https://api.airsend.in` in airsend mode and to

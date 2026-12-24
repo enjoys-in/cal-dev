@@ -855,7 +855,7 @@ func main() {
 		page = string(pb)
 		code = resp.StatusCode
 	}
-	check("the sign-in page names the app", err == nil && code == 200 && strings.Contains(page, "Allow E2E Connector?"), code)
+	check("the sign-in page names the app, with the Airsend · Powered by Enjoys branding", err == nil && code == 200 && strings.Contains(page, "Allow E2E Connector?") && strings.Contains(page, "Airsend Calendar") && strings.Contains(page, "Powered by Enjoys"), code)
 
 	authz.Set("email", "alice@e2e.test")
 	authz.Set("password", "not-the-password")

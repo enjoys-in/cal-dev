@@ -267,9 +267,9 @@ All configuration via environment variables. See `.env.example` for the full lis
 | `MCP_AUTHORIZATION_SERVERS` | `https://api.airsend.in` (airsend mode), `CALDEV_PUBLIC_URL` (standalone) | Comma-separated OAuth authorization server issuer URLs: listed as `authorization_servers` in `/.well-known/oauth-protected-resource/mcp` and accepted as the `iss` of OAuth access tokens. In standalone, listing `CALDEV_PUBLIC_URL` turns on CalDev's own OAuth server (`/oauth/*`). Set it to an empty value to advertise none |
 | `AIRSEND_MCP_INTROSPECT_URL` | derived from `AIRSEND_INTERNAL_URL` | airsend-api route that checks `as_mcp_` API keys (airsend mode only) |
 | `MCP_ACCESS_TOKEN_KEY_LABEL` | `airsend:mcp:access-token:v1` | Label of the OAuth access-token key, `HMAC-SHA256(AUTH_JWT_SECRET, label)`. Must match the authorization server |
-| `BRAND_NAME` | `Airsend` | Product name: email footer "Sent with <name> Calendar", `.ics` `PRODID` `-//<name>//Calendar//EN`, MCP server "<name> Calendar" |
-| `BRAND_POWERED_BY` | `Enjoys` | "Powered by <value>" in the email footer and the MCP server description. Empty value: left out |
-| `BRAND_URL` | `https://airsend.in` | Website shown to MCP clients. Empty value: none |
+| `BRAND_NAME` | `Airsend` | Product name: email footer "Sent with <name> Calendar", `.ics` `PRODID` `-//<name>//Calendar//EN`, MCP server "<name> Calendar", OAuth sign-in page |
+| `BRAND_POWERED_BY` | `Enjoys` | "Powered by <value>" in the email footer, the MCP server description and the OAuth sign-in page. Empty value: left out |
+| `BRAND_URL` | `https://airsend.in` | Website shown to MCP clients and linked from the OAuth sign-in page. Empty value: none |
 | `AUTH_BASIC_ENABLED` | `true` | Enable Basic Auth (email + app password); `false` makes `/dav` and `/feeds` refuse Basic credentials |
 | `WORKER_CONCURRENCY` | `4` | Background job worker threads (values below 1 become 1) |
 | `WORKER_RETRY_MAX` | `3` | Max retry attempts for failed jobs |

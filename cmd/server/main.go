@@ -419,11 +419,13 @@ func main() {
 		// MCP_AUTHORIZATION_SERVERS lists CALDEV_PUBLIC_URL (the standalone default).
 		if o, ok := drv.(driver.OAuthIssuer); ok && o.IssuesOAuth() && slices.Contains(cfg.MCP.AuthorizationServers, baseURL) {
 			oauthserver.New(oauthserver.Config{
-				Issuer:   baseURL,
-				Resource: verifierCfg.Resource,
-				Scope:    verifierCfg.Scope,
-				Key:      verifierCfg.AccessTokenKey,
-				Product:  mcpBrand.Name + " Calendar",
+				Issuer:    baseURL,
+				Resource:  verifierCfg.Resource,
+				Scope:     verifierCfg.Scope,
+				Key:       verifierCfg.AccessTokenKey,
+				Product:   mcpBrand.Name + " Calendar",
+				PoweredBy: mcpBrand.PoweredBy,
+				BrandURL:  mcpBrand.URL,
 			}, db, authSvc).Routes(app)
 			registerOAuthAppRoutes(app.Group("/api/oauth-apps", middleware.JMAPAuth(authSvc, db)), db)
 			go purgeOAuthLoop(ctx, db.PurgeOAuth)

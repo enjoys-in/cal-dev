@@ -175,7 +175,7 @@ func newTestServer(t *testing.T) (*fiber.App, *fakeStore, *fakeAuth) {
 	t.Helper()
 	st, au := newFakeStore(), &fakeAuth{}
 	app := fiber.New()
-	New(Config{Issuer: issuer + "/", Resource: resource, Key: key, Product: "Test Calendar", RegistrationsPerHour: 100}, st, au).Routes(app)
+	New(Config{Issuer: issuer + "/", Resource: resource, Key: key, Product: "Test Calendar", PoweredBy: "Enjoys", BrandURL: "https://brand.example", RegistrationsPerHour: 100}, st, au).Routes(app)
 	return app, st, au
 }
 
@@ -312,7 +312,8 @@ func TestAuthorizePage(t *testing.T) {
 
 	r := do(t, app, "GET", AuthorizePath+"?"+authParams(id, "https://app.example/cb").Encode(), nil)
 	if r.status != 200 || !strings.Contains(r.body, "&lt;b&gt;Evil&lt;/b&gt;") || strings.Contains(r.body, "<b>Evil") ||
-		!strings.Contains(r.body, "go back to app.example") || !strings.Contains(r.body, `name="code_challenge"`) {
+		!strings.Contains(r.body, "go back to app.example") || !strings.Contains(r.body, `<a href="https://brand.example">Test Calendar</a> · Powered by Enjoys`) ||
+		!strings.Contains(r.body, `name="code_challenge"`) {
 		t.Fatalf("page: %d\n%s", r.status, r.body)
 	}
 	if csp := r.header.Get("Content-Security-Policy"); !strings.Contains(csp, "frame-ancestors 'none'") || strings.Contains(csp, "form-action") {
