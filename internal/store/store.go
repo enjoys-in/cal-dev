@@ -889,6 +889,9 @@ func (s *Store) UpdateSchedulingMessageStatus(ctx context.Context, id, status, e
 // ============================================================
 
 func (s *Store) GetJMAPState(ctx context.Context, tenantID, userID int, entityType string) (string, error) {
+	if entityType == "ContactCard" {
+		return s.GetContactState(ctx, tenantID)
+	}
 	if entityType == "CalendarEvent" {
 		var maxID sql.NullInt64
 		query := `SELECT MAX(id) FROM sync_changes WHERE tenant_id = $1`

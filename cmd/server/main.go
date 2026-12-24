@@ -110,6 +110,7 @@ func main() {
 		"migrations/013_calendar_mail_delivery.sql",
 		"migrations/014_mcp_keys.sql",
 		"migrations/015_oauth.sql",
+		"migrations/016_contacts.sql",
 	}
 	// The original layout: schema/full_init.sql already contains what these built. A database
 	// created from that file (no migration history) skips them; 009 onward still run, which is

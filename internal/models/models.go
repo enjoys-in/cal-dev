@@ -402,3 +402,51 @@ type OAuthApp struct {
 	ConnectedAt time.Time  `json:"connected_at"`
 	LastUsedAt  *time.Time `json:"last_used_at,omitempty"`
 }
+
+// AddressBook is a contacts collection (CardDAV address book, JMAP AddressBook).
+type AddressBook struct {
+	ID               string    `json:"id"`
+	TenantID         int       `json:"tenant_id"`
+	UserID           int       `json:"user_id"`
+	Name             string    `json:"name"`
+	Description      string    `json:"description"`
+	SortOrder        int       `json:"sort_order"`
+	CTag             string    `json:"ctag"`
+	SyncToken        string    `json:"sync_token"`
+	InitialSyncToken string    `json:"-"`
+	IsDefault        bool      `json:"is_default"`
+	CreatedAt        time.Time `json:"created_at"`
+	UpdatedAt        time.Time `json:"updated_at"`
+}
+
+// Contact is one vCard in an address book. RawVCard is the stored card; the other fields are
+// taken from it for search and listings.
+type Contact struct {
+	ID            string    `json:"id"`
+	TenantID      int       `json:"tenant_id"`
+	UserID        int       `json:"user_id"`
+	AddressBookID string    `json:"address_book_id"`
+	UID           string    `json:"uid"`
+	ResourceName  string    `json:"resource_name"` // CardDAV file name without ".vcf"
+	FullName      string    `json:"full_name"`
+	Organization  string    `json:"organization"`
+	Emails        []string  `json:"emails"`
+	Phones        []string  `json:"phones"`
+	ETag          string    `json:"etag"`
+	RawVCard      string    `json:"-"`
+	SizeBytes     int       `json:"size_bytes"`
+	CreatedAt     time.Time `json:"created_at"`
+	UpdatedAt     time.Time `json:"updated_at"`
+}
+
+// ContactChange is one entry of the contact change log.
+type ContactChange struct {
+	ID            int64     `json:"id"`
+	AddressBookID string    `json:"address_book_id"`
+	ContactID     string    `json:"contact_id"`
+	ContactUID    string    `json:"contact_uid"`
+	ResourceName  string    `json:"resource_name"`
+	ChangeType    string    `json:"change_type"` // created | modified | deleted
+	SyncToken     string    `json:"sync_token"`
+	ChangedAt     time.Time `json:"changed_at"`
+}
