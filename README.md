@@ -567,4 +567,4 @@ Detailed API specifications, endpoint payloads, data models, and UI integration 
 
 ## License
 
-MIT
+Licensed under the [Apache License, Version 2.0](LICENSE). See [CONTRIBUTING.md](CONTRIBUTING.md) to contribute and [SECURITY.md](SECURITY.md) to report a vulnerability.
