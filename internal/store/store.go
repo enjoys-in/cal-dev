@@ -224,7 +224,8 @@ func (s *Store) GetCalendar(ctx context.Context, tenantID int, calendarID string
 		c.ctag, c.sync_token, c.is_default, c.is_visible, c.is_readonly, c.supported_components,
 		c.max_resource_size, c.properties, c.created_at, c.updated_at,
 		(s.id IS NOT NULL AND s.status = 'active') AS has_byo_smtp,
-		COALESCE(s.from_email, '') AS byo_smtp_from
+		COALESCE(s.from_email, '') AS byo_smtp_from,
+		COALESCE(s.status, '') AS byo_smtp_status, c.mail_delivery
 		FROM calendars c
 		LEFT JOIN calendar_smtp s ON s.calendar_id = c.id
 		WHERE c.tenant_id = $1 AND c.id = $2`
@@ -232,7 +233,7 @@ func (s *Store) GetCalendar(ctx context.Context, tenantID int, calendarID string
 		Scan(&c.ID, &c.TenantID, &c.UserID, &c.Name, &c.Description, &c.Color, &c.Timezone,
 			&c.SortOrder, &c.CTag, &c.SyncToken, &c.IsDefault, &c.IsVisible, &c.IsReadOnly,
 			pq.Array(&c.SupportedComponents), &c.MaxResourceSize, &c.Properties,
-			&c.CreatedAt, &c.UpdatedAt, &c.HasByoSmtp, &c.ByoSmtpFrom)
+			&c.CreatedAt, &c.UpdatedAt, &c.HasByoSmtp, &c.ByoSmtpFrom, &c.ByoSmtpStatus, &c.MailDelivery)
 	if err == sql.ErrNoRows {
 		return nil, nil
 	}
@@ -244,7 +245,8 @@ func (s *Store) GetCalendarsByUser(ctx context.Context, tenantID, userID int) ([
 		c.ctag, c.sync_token, c.is_default, c.is_visible, c.is_readonly, c.supported_components,
 		c.max_resource_size, c.properties, c.created_at, c.updated_at,
 		(s.id IS NOT NULL AND s.status = 'active') AS has_byo_smtp,
-		COALESCE(s.from_email, '') AS byo_smtp_from
+		COALESCE(s.from_email, '') AS byo_smtp_from,
+		COALESCE(s.status, '') AS byo_smtp_status, c.mail_delivery
 		FROM calendars c
 		LEFT JOIN calendar_smtp s ON s.calendar_id = c.id
 		WHERE c.tenant_id = $1 AND c.user_id = $2 ORDER BY c.sort_order, c.name`
@@ -260,7 +262,7 @@ func (s *Store) GetCalendarsByUser(ctx context.Context, tenantID, userID int) ([
 		if err := rows.Scan(&c.ID, &c.TenantID, &c.UserID, &c.Name, &c.Description, &c.Color,
 			&c.Timezone, &c.SortOrder, &c.CTag, &c.SyncToken, &c.IsDefault, &c.IsVisible,
 			&c.IsReadOnly, pq.Array(&c.SupportedComponents), &c.MaxResourceSize, &c.Properties,
-			&c.CreatedAt, &c.UpdatedAt, &c.HasByoSmtp, &c.ByoSmtpFrom); err != nil {
+			&c.CreatedAt, &c.UpdatedAt, &c.HasByoSmtp, &c.ByoSmtpFrom, &c.ByoSmtpStatus, &c.MailDelivery); err != nil {
 			return nil, err
 		}
 		calendars = append(calendars, c)
@@ -862,13 +864,15 @@ func (s *Store) GetPendingSchedulingMessage(ctx context.Context, tenantID int, i
 }
 
 func (s *Store) UpdateSchedulingMessageStatus(ctx context.Context, id, status, errorMsg string) error {
-	var query string
+	// Postgres refuses a statement given more parameters than it uses, so each branch passes
+	// exactly its own (a 'sent' update used to fail silently and leave the message pending).
 	if status == "sent" {
-		query = `UPDATE scheduling_messages SET status = $2, sent_at = NOW() WHERE id = $1`
-	} else {
-		query = `UPDATE scheduling_messages SET status = $2, error_message = $3 WHERE id = $1`
+		_, err := s.db.ExecContext(ctx,
+			`UPDATE scheduling_messages SET status = $2, sent_at = NOW(), error_message = '' WHERE id = $1`, id, status)
+		return err
 	}
-	_, err := s.db.ExecContext(ctx, query, id, status, errorMsg)
+	_, err := s.db.ExecContext(ctx,
+		`UPDATE scheduling_messages SET status = $2, error_message = $3 WHERE id = $1`, id, status, errorMsg)
 	return err
 }
 

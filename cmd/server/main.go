@@ -90,6 +90,7 @@ func main() {
 		"migrations/010_caldev_mail_accounts.sql",
 		"migrations/011_sync_token_prefix.sql",
 		"migrations/012_initial_sync_token.sql",
+		"migrations/013_calendar_mail_delivery.sql",
 	}
 	// The original layout: schema/full_init.sql already contains what these built. A database
 	// created from that file (no migration history) skips them; 009 onward still run, which is
@@ -125,6 +126,14 @@ func main() {
 	} else {
 		log.Printf("WARNING: AIRSEND_INTERNAL_URL is not set (check that docker-compose passes it): invitation emails of Airsend accounts cannot be sent; only calendars with their own SMTP can send")
 	}
+	if s := cfg.Mail.SMTP; s.Enabled() {
+		schedulingSvc.SetServerSMTP(&smtp.Config{
+			Host: s.Host, Port: s.Port, Username: s.Username, Password: s.Password,
+			FromEmail: s.FromEmail, FromName: s.FromName, Encryption: s.Encryption,
+		})
+		log.Printf("Server SMTP: %s:%d, from %s", s.Host, s.Port, s.FromEmail)
+	}
+	schedulingSvc.SetRelayLabel(cfg.Mail.RelayLabel)
 	syncSvc := extsync.NewService(db, jobQueue)
 
 	// Initialize background worker
@@ -328,6 +337,10 @@ func main() {
 	schedGroup := app.Group("/api/scheduling", middleware.JMAPAuth(authSvc, db))
 	schedGroup.Post("/incoming", schedulingHandler.IncomingIMIP)
 	schedGroup.Post("/rsvp", schedulingHandler.RSVPRespond)
+
+	// How each calendar sends its emails: auto, own SMTP, mail relay or server SMTP
+	calShareGroup.Get("/:id/mail-delivery", schedulingHandler.GetMailDelivery)
+	calShareGroup.Put("/:id/mail-delivery", schedulingHandler.SetMailDelivery)
 
 	// Public web RSVP for email recipients (no login). It lives outside /api/scheduling because
 	// that group's auth middleware runs for every path under it. GET with an action records it.

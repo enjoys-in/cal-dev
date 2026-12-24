@@ -83,3 +83,45 @@ func TestPublicURLDefaultAndOverride(t *testing.T) {
 		t.Errorf("blank = %q", got)
 	}
 }
+
+func TestValidateServerSMTP(t *testing.T) {
+	t.Setenv("ALLOW_INSECURE_DEFAULTS", "")
+	base := func() *Config {
+		c := cfg("unit-test-secret-not-a-real-one-0123456789")
+		c.Mail.SMTP = SMTPConfig{Host: "smtp.example.com", Port: 587, Username: "u", Password: "p", FromEmail: "calendar@example.com"}
+		return c
+	}
+	if fatal, warnings := base().Validate(); len(fatal) != 0 || len(warnings) != 0 {
+		t.Fatalf("a complete SMTP config must pass: fatal=%v warnings=%v", fatal, warnings)
+	}
+
+	off := base()
+	off.Mail.SMTP = SMTPConfig{FromEmail: "not checked"}
+	if fatal, _ := off.Validate(); len(fatal) != 0 {
+		t.Fatalf("no SMTP_HOST means off, nothing to check: %v", fatal)
+	}
+
+	for name, mutate := range map[string]func(*SMTPConfig){
+		"no from":        func(s *SMTPConfig) { s.FromEmail = "" },
+		"bad from":       func(s *SMTPConfig) { s.FromEmail = "calendar" },
+		"bad port":       func(s *SMTPConfig) { s.Port = 70000 },
+		"bad encryption": func(s *SMTPConfig) { s.Encryption = "tls" },
+	} {
+		c := base()
+		mutate(&c.Mail.SMTP)
+		if fatal, _ := c.Validate(); len(fatal) == 0 {
+			t.Errorf("%s: want a fatal problem", name)
+		}
+	}
+
+	for name, mutate := range map[string]func(*SMTPConfig){
+		"password without user": func(s *SMTPConfig) { s.Username = "" },
+		"plain text remote":     func(s *SMTPConfig) { s.Encryption = "none" },
+	} {
+		c := base()
+		mutate(&c.Mail.SMTP)
+		if fatal, warnings := c.Validate(); len(fatal) != 0 || len(warnings) == 0 {
+			t.Errorf("%s: want a warning only, got fatal=%v warnings=%v", name, fatal, warnings)
+		}
+	}
+}

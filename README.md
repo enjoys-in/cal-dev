@@ -72,7 +72,7 @@ Comprehensive guides for development, architecture, and client/service integrati
 - **Recurrence & Series Engine** — Full RFC 5545 recurrence (`FREQ`, `INTERVAL`, `COUNT`, `UNTIL`, `BYDAY`, `EXDATE`, `RDATE`) with single-occurrence modifications and cancellations (`RECURRENCE-ID` overrides)
 - **Server-Side Background Reminders** — Built-in background daemon evaluating upcoming events in a strict 24-hour window $[NOW(), NOW() + 24\text{ hours}]$, scheduling countdown milestone alerts (15m, 10m, 5m, 0m) as `reminder` events on the SSE stream
 - **Dual Sweeper & Triggering** — 1-hour periodic safety sweep ticker + instant on-demand scheduling when events are created or updated
-- **Attendee Fan-Out & Role Demarcation** — Local attendees get meetings directly in their calendar via `deliverLocal`; external attendees have `.ics` invites sent through the calendar's own SMTP, or through airsend-api (signed HTTP) for Airsend accounts
+- **Attendee Fan-Out & Role Demarcation** — Local attendees get meetings directly in their calendar via `deliverLocal`; external attendees have `.ics` invites sent the way the calendar chooses (`/api/calendars/:id/mail-delivery`): `auto` (its own SMTP server, else the mail relay for linked accounts, else the server SMTP), or only one of `smtp`, `relay`, `system`
 - **1 Calendar Per Email** — Enforces single-calendar-per-account architecture with onboarding ("Start Using Calendar") and customizable feature settings
 - **Multi-tenant** — Full tenant isolation; `mail_accounts.id` serves as both user ID and tenant ID
 - **Own accounts** — `caldev.mail_accounts`: Airsend mailboxes are copied in (same id and email) on first use while the calendar is enabled; external accounts exist only there. `public.mail_accounts` is read, never written
@@ -211,6 +211,11 @@ All configuration via environment variables. See `.env.example` for the full lis
 | `DB_SCHEMA` | `caldev` | CalDev's own schema, first on `search_path` (then `public`). On start, CalDev objects an older version left in `public` are moved into it (`ALTER … SET SCHEMA`: data kept, nothing dropped) |
 | `CALDEV_PUBLIC_URL` | `http://localhost:PORT` | **Set in production.** Public base URL used for RSVP links in emails and the JMAP session URLs. While unset (or localhost) the server treats itself as dev and allows CORS from any localhost port |
 | `CALDEV_SMTP_ENCRYPTION_KEY` | — | Key for encrypting BYO SMTP passwords. When unset, a key derived from `AUTH_JWT_SECRET` is used (rotating that secret then makes saved SMTP passwords unreadable). Passwords saved before the key was set still decrypt |
+| `SMTP_HOST` | — | Server-wide SMTP server: the last step of a calendar's `auto` mail delivery, or the only one for `system`. Off while empty. Emails go out From `"<sender> via SMTP_FROM_NAME" <SMTP_FROM_EMAIL>` with Reply-To the sender |
+| `SMTP_PORT` / `SMTP_ENCRYPTION` | `587` / by port | Encryption: empty (465 ssl, 587 starttls), `none`, `ssl` or `starttls` |
+| `SMTP_USERNAME` / `SMTP_PASSWORD` | — | Sign-in for the server-wide SMTP server (none when empty) |
+| `SMTP_FROM_EMAIL` / `SMTP_FROM_NAME` | — / `Calendar` | Sender address (required with `SMTP_HOST`; its domain must allow this server to send) and the name after "via" |
+| `MAIL_RELAY_LABEL` | `Mail relay` | Name users see for the mail relay option of a calendar's mail delivery |
 | `CORS_ALLOWED_ORIGINS` | — | Extra allowed browser origins, comma-separated |
 | `TRUSTED_PROXIES` | loopback + private ranges | IPs/CIDRs of reverse proxies whose client-IP header is trusted (rate limiting, logs) |
 | `PROXY_HEADER` | `X-Forwarded-For` | Header the reverse proxy puts the client IP in |

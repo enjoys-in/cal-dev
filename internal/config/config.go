@@ -21,6 +21,7 @@ type Config struct {
 	Worker   WorkerConfig
 	Sharing  SharingConfig
 	Airsend  AirsendConfig
+	Mail     MailConfig
 	MCP      MCPConfig
 }
 
@@ -51,6 +52,33 @@ type AirsendConfig struct {
 	Secret      string        // HMAC-SHA256 key for X-Caldev-Signature (separate from Token)
 	Timeout     time.Duration // per request
 }
+
+// MailConfig is outgoing mail that does not belong to one calendar.
+//
+// Each calendar picks how it sends (calendars.mail_delivery): auto, or only one of its own SMTP
+// server, the mail relay or the server-wide SMTP server. auto tries them in that order.
+type MailConfig struct {
+	// SMTP is the server-wide SMTP server, the last step of auto. Off while SMTP_HOST is empty.
+	SMTP SMTPConfig
+	// RelayLabel is the name shown to users for the mail relay option (MAIL_RELAY_LABEL).
+	RelayLabel string
+}
+
+// SMTPConfig is the server-wide SMTP server (SMTP_*). Emails go out From: "<sender> via
+// FromName" <FromEmail> with Reply-To: the sender, so the domain of FromEmail must allow this
+// server to send (SPF/DKIM), whoever the sender is.
+type SMTPConfig struct {
+	Host       string
+	Port       int
+	Username   string
+	Password   string
+	FromEmail  string
+	FromName   string
+	Encryption string // "" (by port: 465 ssl, 587 starttls), none, ssl or starttls
+}
+
+// Enabled reports whether the server-wide SMTP server is configured.
+func (s *SMTPConfig) Enabled() bool { return strings.TrimSpace(s.Host) != "" }
 
 // SharingConfig controls who can see whose free/busy.
 type SharingConfig struct {
@@ -230,6 +258,18 @@ func Load() *Config {
 			Secret:      envStr("AIRSEND_INTERNAL_SECRET", ""),
 			Timeout:     envDuration("AIRSEND_INTERNAL_TIMEOUT", 10*time.Second),
 		},
+		Mail: MailConfig{
+			SMTP: SMTPConfig{
+				Host:       strings.TrimSpace(envStr("SMTP_HOST", "")),
+				Port:       envInt("SMTP_PORT", 587),
+				Username:   envStr("SMTP_USERNAME", ""),
+				Password:   envStr("SMTP_PASSWORD", ""),
+				FromEmail:  strings.TrimSpace(envStr("SMTP_FROM_EMAIL", "")),
+				FromName:   strings.TrimSpace(envStr("SMTP_FROM_NAME", "Calendar")),
+				Encryption: strings.ToLower(strings.TrimSpace(envStr("SMTP_ENCRYPTION", ""))),
+			},
+			RelayLabel: strings.TrimSpace(envStr("MAIL_RELAY_LABEL", "Mail relay")),
+		},
 		MCP: MCPConfig{
 			Enabled:              envBool("MCP_ENABLED", true),
 			AuthorizationServers: envList("MCP_AUTHORIZATION_SERVERS"),
@@ -296,6 +336,7 @@ func (c *Config) Validate() (fatal, warnings []string) {
 		!strings.Contains(c.Airsend.InternalURL, "://localhost") && !strings.Contains(c.Airsend.InternalURL, "://airsend-api") {
 		warnings = append(warnings, "AIRSEND_INTERNAL_URL is not https: calendar emails would cross the network unencrypted")
 	}
+	fatal, warnings = c.Mail.SMTP.validate(fatal, warnings)
 	if c.Auth.AdminAPIKey == defaultAdminKey {
 		warnings = append(warnings, "ADMIN_API_KEY is the default shipped in docker-compose.yml: anyone who has seen the repository knows it")
 	}
@@ -353,4 +394,30 @@ func envDuration(key string, fallback time.Duration) time.Duration {
 // warnInvalid logs an unparseable environment value instead of silently using the default.
 func warnInvalid(key, value string, fallback any) {
 	log.Printf("config: WARNING invalid value %q for %s, using default %v (durations need a unit, e.g. 30s)", value, key, fallback)
+}
+
+// validate checks the server-wide SMTP settings; nothing to check while SMTP_HOST is empty.
+func (s *SMTPConfig) validate(fatal, warnings []string) ([]string, []string) {
+	if !s.Enabled() {
+		return fatal, warnings
+	}
+	if s.FromEmail == "" || !strings.Contains(s.FromEmail, "@") {
+		fatal = append(fatal, "SMTP_HOST is set but SMTP_FROM_EMAIL is not an email address")
+	}
+	if s.Port < 1 || s.Port > 65535 {
+		fatal = append(fatal, "SMTP_PORT must be between 1 and 65535")
+	}
+	switch s.Encryption {
+	case "", "none", "ssl", "starttls":
+	default:
+		fatal = append(fatal, "SMTP_ENCRYPTION must be empty (chosen by port), none, ssl or starttls")
+	}
+	if (s.Username == "") != (s.Password == "") {
+		warnings = append(warnings, "only one of SMTP_USERNAME and SMTP_PASSWORD is set: the server-wide SMTP server is used without signing in")
+	}
+	host := strings.ToLower(s.Host)
+	if s.Encryption == "none" && host != "localhost" && host != "127.0.0.1" && host != "::1" {
+		warnings = append(warnings, "SMTP_ENCRYPTION=none: emails and the SMTP password cross the network unencrypted")
+	}
+	return fatal, warnings
 }

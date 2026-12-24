@@ -22,11 +22,14 @@ import (
 )
 
 // Service implements RFC 6638 scheduling.
-// Supports direct delivery via Calendar BYO SMTP, with fallback to airsend-api for internal accounts.
+// Emails go out through the calendar's own SMTP server, the mail relay or the server-wide SMTP
+// server, as the calendar's mail_delivery says (delivery.go).
 type Service struct {
 	store         *store.Store
 	queue         *jobs.Queue
-	airsend      *airsend.Client // internal accounts' calendar mail via airsend-api (nil = off)
+	airsend       *airsend.Client // internal accounts' calendar mail via airsend-api (nil = off)
+	serverSMTP    *smtp.Config    // server-wide SMTP server (nil = off)
+	relayLabel    string          // what users see for the relay option
 	jwtSecret     string
 	publicBaseURL string
 }
@@ -318,7 +321,7 @@ func (svc *Service) rsvpToken(msg *models.SchedulingMessage, event *models.Event
 }
 
 // HandleSendEmailJob is the worker handler for send_scheduling_email jobs.
-// It prioritizes calendar BYO SMTP when configured, falling back to airsend-api for internal accounts.
+// The calendar's mail_delivery picks the way out (see deliver).
 func (svc *Service) HandleSendEmailJob(ctx context.Context, job *jobs.Job) error {
 	payload, err := jobs.ParsePayload[jobs.SchedulingEmailPayload](job)
 	if err != nil {
@@ -346,43 +349,7 @@ func (svc *Service) HandleSendEmailJob(ctx context.Context, job *jobs.Job) error
 		event = events[0]
 	}
 
-	// 1. Try delivery via Calendar BYO SMTP if configured
-	if event != nil && event.CalendarID != "" {
-		smtpCfg, err := svc.store.GetCalendarSMTP(ctx, msg.TenantID, event.CalendarID)
-		if err == nil && smtpCfg != nil && smtpCfg.Status == "active" {
-			if err := svc.sendViaBYOSMTP(ctx, msg, event, smtpCfg); err != nil {
-				svc.recordSendFailure(ctx, job, msg, err)
-				return fmt.Errorf("BYO SMTP delivery for %s: %w", msg.RecipientEmail, err)
-			}
-			svc.store.UpdateSchedulingMessageStatus(ctx, msg.ID, "sent", "")
-			log.Printf("scheduling: delivered %s via BYO SMTP for %s → event %s", msg.Method, msg.RecipientEmail, msg.EventUID)
-			return nil
-		}
-	}
-
-	// 2. Internal Airsend account → airsend-api internal route (signed HTTP, retried on
-	//    5m/10m/15m/25m/1h). External accounts (CalDev-only) have no Airsend mailbox to send from.
-	if svc.airsend != nil {
-		internal, err := svc.isInternalSender(ctx, msg)
-		log.Printf("scheduling: %s → sender account %d is %s", msg.ID, senderAccountID(msg), map[bool]string{true: "internal: sending through airsend-api", false: "not internal"}[internal])
-		if err != nil {
-			svc.recordSendFailure(ctx, job, msg, err)
-			return err
-		}
-		if internal {
-			return svc.sendViaAirsend(ctx, job, msg, event)
-		}
-		errMsg := "Not an Airsend mailbox (account_origin external/unknown) and no active calendar SMTP: configure the calendar's SMTP to send invitations"
-		svc.store.UpdateSchedulingMessageStatus(ctx, msg.ID, "unconfigured_smtp", errMsg)
-		log.Printf("scheduling: skipping delivery for %s: %s", msg.RecipientEmail, errMsg)
-		return nil
-	}
-
-	// 3. No way to send: no BYO SMTP, and Airsend delivery is not configured (AIRSEND_INTERNAL_URL)
-	errMsg := "Calendar has no SMTP configured and Airsend delivery is off (set AIRSEND_INTERNAL_URL, AIRSEND_INTERNAL_TOKEN and AIRSEND_INTERNAL_SECRET)"
-	svc.store.UpdateSchedulingMessageStatus(ctx, msg.ID, "unconfigured_smtp", errMsg)
-	log.Printf("scheduling: skipping delivery for %s: %s", msg.RecipientEmail, errMsg)
-	return nil
+	return svc.deliver(ctx, job, msg, event)
 }
 
 // recordSendFailure keeps the message 'pending' (with its error) so the worker's retry can
@@ -405,7 +372,41 @@ func (svc *Service) sendViaBYOSMTP(ctx context.Context, msg *models.SchedulingMe
 		return fmt.Errorf("decrypt smtp password: %w", err)
 	}
 
+	invData := svc.buildInvitation(msg, event)
+	invData.SenderEmail, invData.SenderName, invData.ReplyTo = smtpCfg.FromEmail, smtpCfg.FromName, smtpCfg.ReplyTo
+	mimeBytes, err := smtp.BuildInvitationMIME(invData)
+	if err != nil {
+		return fmt.Errorf("build mime: %w", err)
+	}
 
+	clientCfg := &smtp.Config{
+		Host:       smtpCfg.Host,
+		Port:       smtpCfg.Port,
+		Username:   smtpCfg.Username,
+		Password:   decryptedPassword,
+		FromEmail:  smtpCfg.FromEmail,
+		FromName:   smtpCfg.FromName,
+		ReplyTo:    smtpCfg.ReplyTo,
+		Encryption: smtpCfg.Encryption,
+	}
+
+	if err := smtp.SendMessage(clientCfg, msg.RecipientEmail, mimeBytes); err != nil {
+		// A connection/auth failure means the config itself is broken: mark it so later
+		// messages of an auto calendar fall back to the next way of sending.
+		if errors.Is(err, smtp.ErrConnect) {
+			_ = svc.store.UpdateCalendarSMTPTestResult(ctx, smtpCfg.TenantID, smtpCfg.CalendarID, "failing", err.Error())
+		}
+		return err
+	}
+	// A calendar set to smtp keeps trying a failing server; once it works again, say so.
+	if smtpCfg.Status == "failing" {
+		_ = svc.store.UpdateCalendarSMTPTestResult(ctx, smtpCfg.TenantID, smtpCfg.CalendarID, "active", "")
+	}
+	return nil
+}
+
+// buildInvitation fills the email for msg, everything but the sender (From / Reply-To).
+func (svc *Service) buildInvitation(msg *models.SchedulingMessage, event *models.Event) *smtp.InvitationData {
 	startFmt := ""
 	endFmt := ""
 	dayOfMonth := ""
@@ -470,10 +471,7 @@ func (svc *Service) sendViaBYOSMTP(ctx context.Context, msg *models.SchedulingMe
 	}
 
 	invData := &smtp.InvitationData{
-		SenderEmail:    smtpCfg.FromEmail,
-		SenderName:     smtpCfg.FromName,
 		RecipientEmail: msg.RecipientEmail,
-		ReplyTo:        smtpCfg.ReplyTo,
 		Subject:        subject,
 		Method:         msg.Method,
 		Summary:        summary,
@@ -496,30 +494,5 @@ func (svc *Service) sendViaBYOSMTP(ctx context.Context, msg *models.SchedulingMe
 		add := svc.addToCalendarLinks(msg, event)
 		invData.GoogleCalendarURL, invData.OutlookCalendarURL, invData.ICSURL = add.Google, add.Outlook, add.ICS
 	}
-
-	mimeBytes, err := smtp.BuildInvitationMIME(invData)
-	if err != nil {
-		return fmt.Errorf("build mime: %w", err)
-	}
-
-	clientCfg := &smtp.Config{
-		Host:       smtpCfg.Host,
-		Port:       smtpCfg.Port,
-		Username:   smtpCfg.Username,
-		Password:   decryptedPassword,
-		FromEmail:  smtpCfg.FromEmail,
-		FromName:   smtpCfg.FromName,
-		ReplyTo:    smtpCfg.ReplyTo,
-		Encryption: smtpCfg.Encryption,
-	}
-
-	if err := smtp.SendMessage(clientCfg, msg.RecipientEmail, mimeBytes); err != nil {
-		// A connection/auth failure means the config itself is broken: mark it so later
-		// messages fall back to managed delivery.
-		if errors.Is(err, smtp.ErrConnect) {
-			_ = svc.store.UpdateCalendarSMTPTestResult(ctx, smtpCfg.TenantID, smtpCfg.CalendarID, "failing", err.Error())
-		}
-		return err
-	}
-	return nil
+	return invData
 }

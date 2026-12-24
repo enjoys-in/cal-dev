@@ -77,9 +77,12 @@ func (s *Store) UpsertCalendarSMTP(ctx context.Context, smtp *models.CalendarSMT
 		Scan(&smtp.ID, &smtp.CreatedAt, &smtp.UpdatedAt)
 }
 
-// DeleteCalendarSMTP removes the SMTP configuration for a calendar.
+// DeleteCalendarSMTP removes the SMTP configuration for a calendar. A calendar set to send only
+// with its own SMTP server (mail_delivery smtp) goes back to auto, so its mail keeps going out.
 func (s *Store) DeleteCalendarSMTP(ctx context.Context, tenantID int, calendarID string) error {
-	query := `DELETE FROM calendar_smtp WHERE tenant_id = $1 AND calendar_id = $2`
+	query := `WITH d AS (DELETE FROM calendar_smtp WHERE tenant_id = $1 AND calendar_id = $2 RETURNING calendar_id)
+		UPDATE calendars SET mail_delivery = 'auto', updated_at = NOW()
+		WHERE id IN (SELECT calendar_id FROM d) AND mail_delivery = 'smtp'`
 	_, err := s.db.ExecContext(ctx, query, tenantID, calendarID)
 	return err
 }
@@ -98,4 +101,17 @@ func (s *Store) UpdateCalendarSMTPTestResult(ctx context.Context, tenantID int, 
 func (s *Store) RecordSchedulingMessageError(ctx context.Context, id, errorMsg string) error {
 	_, err := s.db.ExecContext(ctx, `UPDATE scheduling_messages SET error_message = $2 WHERE id = $1`, id, errorMsg)
 	return err
+}
+
+// SetCalendarMailDelivery stores how the calendar sends its emails (models.MailDelivery*).
+// Returns false when the tenant has no such calendar.
+func (s *Store) SetCalendarMailDelivery(ctx context.Context, tenantID int, calendarID, mode string) (bool, error) {
+	res, err := s.db.ExecContext(ctx,
+		`UPDATE calendars SET mail_delivery = $3, updated_at = NOW() WHERE tenant_id = $1 AND id = $2`,
+		tenantID, calendarID, mode)
+	if err != nil {
+		return false, err
+	}
+	n, err := res.RowsAffected()
+	return n > 0, err
 }
