@@ -6,6 +6,7 @@ import (
 	"errors"
 	"strings"
 
+	"github.com/enjoys-in/cal-dev/internal/driver"
 	"github.com/enjoys-in/cal-dev/internal/models"
 	"github.com/lib/pq"
 )
@@ -58,13 +59,6 @@ func scanUser(r rowScanner) (*models.User, error) {
 }
 
 func normEmail(email string) string { return strings.ToLower(strings.TrimSpace(email)) }
-
-// missingMailSystem reports a query that failed only because the mail system's tables (or a
-// column of them) are not there — a standalone CalDev without Airsend.
-func missingMailSystem(err error) bool {
-	var pqErr *pq.Error
-	return errors.As(err, &pqErr) && (pqErr.Code == "42P01" || pqErr.Code == "42703")
-}
 
 // lookupUserByEmail finds an account in CalDev's table only (no provisioning).
 func (s *Store) lookupUserByEmail(ctx context.Context, email string) (*models.User, error) {
@@ -159,62 +153,69 @@ func (s *Store) GetUserByID(ctx context.Context, id int) (*models.User, error) {
 	return u, err
 }
 
-// ProvisionInternalAccount copies an Airsend mailbox into CalDev's table — same id and email —
-// when it is active and has the calendar enabled. Returns nil (no error) when the email is not
-// such a mailbox, or when there is no mail system (standalone CalDev).
+// hostAccount asks the directory for email's host account. nil without a directory or when the
+// host system is not there.
+func (s *Store) hostAccount(ctx context.Context, email string) (*driver.HostAccount, error) {
+	if s.dir == nil {
+		return nil, nil
+	}
+	a, err := s.dir.LookupEmail(ctx, email)
+	if errors.Is(err, driver.ErrNoDirectory) {
+		return nil, nil
+	}
+	return a, err
+}
+
+// ProvisionInternalAccount copies a host account (an Airsend mailbox with the airsend driver)
+// into CalDev's table — same id and email — when it is active and has the calendar enabled.
+// Returns nil (no error) when the email is not such an account, or when there is no directory
+// (standalone CalDev).
 func (s *Store) ProvisionInternalAccount(ctx context.Context, email string) (*models.User, error) {
 	email = normEmail(email)
-	if email == "" || s.standalone {
+	if email == "" || s.dir == nil {
 		return nil, nil
+	}
+	a, err := s.hostAccount(ctx, email)
+	if err != nil {
+		return nil, err
+	}
+	if !a.Usable() {
+		// not provisionable; it may have been added a moment ago
+		return s.lookupUserByEmail(ctx, email)
+	}
+	typ := a.Type
+	if typ == "" {
+		typ = "USER"
 	}
 	u, err := scanUser(s.db.QueryRowContext(ctx, `
 		INSERT INTO mail_accounts (id, name, email, tenant_name, status, type, account_origin)
-		SELECT m.id, COALESCE(m.name, ''), lower(m.email), COALESCE(m.tenant_name, ''), 'ACTIVE',
-		       COALESCE(m.type, 'USER'), 'internal'
-		FROM public.mail_accounts m
-		JOIN public.account_settings st ON st.email_id = m.email
-		WHERE lower(m.email) = $1
-		  AND upper(COALESCE(m.status, 'ACTIVE')) = 'ACTIVE'
-		  AND st.calender_config->>'enable_calender' = 'true'
-		ORDER BY m.id
-		LIMIT 1
+		VALUES ($1, $2, $3, $4, 'ACTIVE', $5, 'internal')
 		ON CONFLICT DO NOTHING
-		RETURNING `+userColumns, email))
-	switch {
-	case err == nil:
-		return u, nil
-	case errors.Is(err, sql.ErrNoRows):
-		// not provisionable, or another request added it a moment ago
+		RETURNING `+userColumns, a.ID, a.Name, email, a.TenantName, typ))
+	if errors.Is(err, sql.ErrNoRows) {
+		// another request added it a moment ago
 		return s.lookupUserByEmail(ctx, email)
-	case missingMailSystem(err):
-		return nil, nil
-	default:
-		return nil, err
 	}
+	return u, err
 }
 
-// InternalAccountAllowed checks the mail system for an internal account: the Airsend mailbox must
-// still exist, be active and have the calendar enabled. Always true without a mail system.
+// InternalAccountAllowed checks the directory for an internal account: the host account must
+// still exist, be active and have the calendar enabled. Always true without a directory.
 func (s *Store) InternalAccountAllowed(ctx context.Context, id int) (bool, string, error) {
-	if s.standalone {
+	if s.dir == nil {
 		return true, "", nil
 	}
-	var status, enabled string
-	err := s.db.QueryRowContext(ctx, `
-		SELECT upper(COALESCE(m.status, 'ACTIVE')), COALESCE(st.calender_config->>'enable_calender', 'false')
-		FROM public.mail_accounts m
-		LEFT JOIN public.account_settings st ON st.email_id = m.email
-		WHERE m.id = $1`, id).Scan(&status, &enabled)
+	a, err := s.dir.LookupID(ctx, id)
 	switch {
-	case errors.Is(err, sql.ErrNoRows):
-		return false, "mailbox removed", nil
-	case missingMailSystem(err):
+	case errors.Is(err, driver.ErrNoDirectory):
 		return true, "", nil
 	case err != nil:
 		return false, "", err
-	case status != "ACTIVE":
-		return false, "mailbox " + strings.ToLower(status), nil
-	case enabled != "true":
+	case a == nil:
+		return false, "mailbox removed", nil
+	case a.Status != "ACTIVE":
+		return false, "mailbox " + strings.ToLower(a.Status), nil
+	case !a.CalendarEnabled:
 		return false, "calendar disabled", nil
 	}
 	return true, "", nil
@@ -262,18 +263,10 @@ func (s *Store) EnsureUserByEmail(ctx context.Context, email, name string) (*mod
 	return u, err
 }
 
-// mailSystemHasEmail reports whether public.mail_accounts has this address (false without one).
+// mailSystemHasEmail reports whether the directory has this address (false without one).
 func (s *Store) mailSystemHasEmail(ctx context.Context, email string) (bool, error) {
-	if s.standalone {
-		return false, nil
-	}
-	var exists bool
-	err := s.db.QueryRowContext(ctx,
-		`SELECT EXISTS (SELECT 1 FROM public.mail_accounts WHERE lower(email) = $1)`, normEmail(email)).Scan(&exists)
-	if missingMailSystem(err) {
-		return false, nil
-	}
-	return exists, err
+	a, err := s.hostAccount(ctx, normEmail(email))
+	return a != nil, err
 }
 
 // GetAccountOrigin returns the account's origin ("internal" / "external"), "" when unknown.

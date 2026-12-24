@@ -347,7 +347,7 @@ func Load() *Config {
 		// Standalone never talks to Airsend: no mail route, no MCP key checks.
 		c.Airsend = AirsendConfig{}
 		c.MCP.IntrospectURL = ""
-	} else if _, set := os.LookupEnv("MCP_AUTHORIZATION_SERVERS"); !set {
+	} else if _, set := os.LookupEnv("MCP_AUTHORIZATION_SERVERS"); !set && (c.Mode == ModeAirsend || c.Mode == "") {
 		c.MCP.AuthorizationServers = []string{DefaultMCPAuthorizationServer}
 	}
 	return c
@@ -401,7 +401,10 @@ func (c *Config) Validate() (fatal, warnings []string) {
 			}
 		}
 	default:
-		fatal = append(fatal, "CALDEV_MODE="+c.Mode+" is not valid: use airsend or standalone")
+		// another driver (internal/driver/<name>): cmd/server refuses a name no driver has
+		if !validModeName(c.Mode) {
+			fatal = append(fatal, "CALDEV_MODE="+c.Mode+" is not valid: use airsend, standalone or the name of another driver")
+		}
 	}
 	if c.Airsend.InternalURL != "" && (c.Airsend.Token == "" || c.Airsend.Secret == "") {
 		fatal = append(fatal, "AIRSEND_INTERNAL_URL is set but AIRSEND_INTERNAL_TOKEN or AIRSEND_INTERNAL_SECRET is empty")
@@ -513,4 +516,17 @@ func (s *SMTPConfig) validate(fatal, warnings []string) ([]string, []string) {
 		warnings = append(warnings, "SMTP_ENCRYPTION=none: emails and the SMTP password cross the network unencrypted")
 	}
 	return fatal, warnings
+}
+
+// validModeName: a driver name is lower-case letters, digits, "-" and "_".
+func validModeName(s string) bool {
+	if s == "" || len(s) > 32 {
+		return false
+	}
+	for _, r := range s {
+		if !(r >= 'a' && r <= 'z' || r >= '0' && r <= '9' || r == '-' || r == '_') {
+			return false
+		}
+	}
+	return true
 }

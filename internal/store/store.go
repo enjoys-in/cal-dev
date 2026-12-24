@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/enjoys-in/cal-dev/internal/config"
+	"github.com/enjoys-in/cal-dev/internal/driver"
 	"github.com/enjoys-in/cal-dev/internal/models"
 	"github.com/enjoys-in/cal-dev/internal/recurrence"
 	"github.com/google/uuid"
@@ -21,14 +22,14 @@ import (
 // Store provides the data access layer for all CalDAV entities.
 type Store struct {
 	db *sql.DB
-	// standalone: never read Airsend's tables (public.mail_accounts, public.account_settings),
-	// even when they exist (CALDEV_MODE=standalone). See SetStandalone.
-	standalone bool
+	// dir is the host system's account list (driver.Driver.Directory); nil: CalDev's own
+	// accounts only. See SetDirectory.
+	dir driver.Directory
 }
 
-// SetStandalone stops the store from reading Airsend's tables (CALDEV_MODE=standalone). Call it
-// once at startup, before serving.
-func (s *Store) SetStandalone(on bool) { s.standalone = on }
+// SetDirectory sets the host system's account list that new accounts are copied from and
+// internal accounts are checked against (nil: none). Call it once at startup, before serving.
+func (s *Store) SetDirectory(d driver.Directory) { s.dir = d }
 
 // New creates a new Store with a database connection.
 func New(cfg *config.DatabaseConfig) (*Store, error) {

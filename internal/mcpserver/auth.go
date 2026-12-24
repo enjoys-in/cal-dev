@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/enjoys-in/cal-dev/internal/auth"
+	"github.com/enjoys-in/cal-dev/internal/driver"
 	"github.com/golang-jwt/jwt/v5"
 	mcpauth "github.com/modelcontextprotocol/go-sdk/auth"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
@@ -34,15 +35,10 @@ const identityKey = "caldev.identity"
 // standalone mode, by CalDev (POST /api/mcp-keys, checked in CalDev's database).
 const APIKeyPrefix = "as_mcp_"
 
-// KeyInfo is what airsend-api says about an MCP API key.
-type KeyInfo struct {
-	Active bool
-	Email  string
-	Scope  string
-	Exp    time.Time // zero: no expiry
-}
+// KeyInfo is the answer about an MCP API key (from the driver: airsend-api, CalDev's own table, ...).
+type KeyInfo = driver.KeyInfo
 
-// KeyChecker asks airsend-api about an MCP API key. An error means it could not be asked
+// KeyChecker asks the driver about an MCP API key. An error means it could not be asked
 // (the request then fails with 500, not 401, so clients do not drop a valid key).
 type KeyChecker func(ctx context.Context, key string) (KeyInfo, error)
 

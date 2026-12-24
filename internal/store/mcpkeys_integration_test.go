@@ -11,6 +11,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	airsenddrv "github.com/enjoys-in/cal-dev/internal/driver/airsend"
 )
 
 func TestMCPKeys(t *testing.T) {
@@ -95,8 +97,8 @@ func TestStandaloneIgnoresAirsendTables(t *testing.T) {
 		}
 	}
 
-	// Standalone: the mailbox is not taken from Airsend's table ...
-	s.SetStandalone(true)
+	// Standalone (no directory): the mailbox is not taken from Airsend's table ...
+	s.SetDirectory(nil)
 	if u, err := s.GetUserByEmail(ctx, "mbox@acme.test"); err != nil || u != nil {
 		t.Fatalf("standalone GetUserByEmail: %+v %v", u, err)
 	}
@@ -113,8 +115,8 @@ func TestStandaloneIgnoresAirsendTables(t *testing.T) {
 		t.Fatalf("standalone InternalAccountAllowed: %v %v", ok, err)
 	}
 
-	// Airsend mode (the default): the same mailbox is copied in with its own id.
-	s.SetStandalone(false)
+	// Airsend driver (the default): the same mailbox is copied in with its own id.
+	s.SetDirectory(airsenddrv.NewDirectory(s.db))
 	u, err = s.GetUserByEmail(ctx, "mbox@acme.test")
 	if err != nil || u == nil || u.ID != 5 {
 		t.Fatalf("airsend GetUserByEmail: %+v %v", u, err)

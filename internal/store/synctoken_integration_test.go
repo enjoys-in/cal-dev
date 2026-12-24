@@ -26,6 +26,8 @@ import (
 	"github.com/enjoys-in/cal-dev/internal/config"
 	"github.com/enjoys-in/cal-dev/internal/models"
 	"github.com/google/uuid"
+
+	airsenddrv "github.com/enjoys-in/cal-dev/internal/driver/airsend"
 )
 
 // newSyncTestStore creates (and drops at the end) a database with every migration applied, as a
@@ -62,6 +64,7 @@ func newSyncTestStore(t *testing.T) *Store {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { s.Close() })
+	s.SetDirectory(airsenddrv.NewDirectory(s.db)) // the default mode
 	if err := s.PrepareSchema(cfg.SchemaName()); err != nil {
 		t.Fatal(err)
 	}

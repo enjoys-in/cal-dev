@@ -10,17 +10,17 @@ import (
 	"strings"
 	"time"
 
-	"github.com/enjoys-in/cal-dev/internal/airsend"
+	"github.com/enjoys-in/cal-dev/internal/driver"
 	"github.com/enjoys-in/cal-dev/internal/ics"
 	"github.com/enjoys-in/cal-dev/internal/jobs"
 	"github.com/enjoys-in/cal-dev/internal/models"
 	"github.com/enjoys-in/cal-dev/internal/store"
 )
 
-// SetAirsendClient turns on delivery of internal accounts' calendar emails through
-// airsend-api's internal route. nil = off.
-func (svc *Service) SetAirsendClient(c *airsend.Client) {
-	svc.airsend = c
+// SetMailRelay turns on delivery of calendar emails of accounts linked to the host system
+// (account_origin 'internal') through the driver's mail relay, e.g. airsend-api. nil = off.
+func (svc *Service) SetMailRelay(r driver.MailRelay) {
+	svc.relay = r
 }
 
 // senderAccountID is the mail_accounts id the email is sent from: the event owner
@@ -32,7 +32,7 @@ func senderAccountID(msg *models.SchedulingMessage) int {
 	return msg.TenantID
 }
 
-// isInternalSender reports whether the sender is an Airsend mailbox (account_origin 'internal').
+// isInternalSender reports whether the sender is linked to the host system (an Airsend mailbox) (account_origin 'internal').
 // 'external' and unknown (NULL) accounts are not: they have no Airsend mailbox to send from.
 // A read error is returned so the job is retried instead of guessing.
 func (svc *Service) isInternalSender(ctx context.Context, msg *models.SchedulingMessage) (bool, error) {
@@ -43,28 +43,28 @@ func (svc *Service) isInternalSender(ctx context.Context, msg *models.Scheduling
 	return origin == store.AccountOriginInternal, nil
 }
 
-// sendViaAirsend delivers msg through airsend-api. nil = accepted (status 'sent').
+// sendViaRelay delivers msg through the mail relay (airsend-api with the airsend driver). nil = accepted (status 'sent').
 // A non-retryable answer marks the message 'failed' and returns nil (no retry); a retryable
 // one returns an error so the worker retries on the 5m/10m/15m/25m/1h schedule.
-func (svc *Service) sendViaAirsend(ctx context.Context, job *jobs.Job, msg *models.SchedulingMessage, event *models.Event) error {
+func (svc *Service) sendViaRelay(ctx context.Context, job *jobs.Job, msg *models.SchedulingMessage, event *models.Event) error {
 	mail, err := svc.buildCalendarMail(ctx, job, msg, event)
 	if err != nil {
 		svc.store.UpdateSchedulingMessageStatus(ctx, msg.ID, "failed", err.Error())
-		log.Printf("scheduling: cannot build airsend request for %s: %v", msg.ID, err)
+		log.Printf("scheduling: cannot build relay request for %s: %v", msg.ID, err)
 		return nil
 	}
 
-	err = svc.airsend.SendCalendarMail(ctx, mail)
+	err = svc.relay.SendCalendarMail(ctx, mail)
 	if err == nil {
 		svc.store.UpdateSchedulingMessageStatus(ctx, msg.ID, "sent", "")
-		log.Printf("scheduling: airsend-api accepted %s for %s → event %s", msg.Method, msg.RecipientEmail, msg.EventUID)
+		log.Printf("scheduling: mail relay accepted %s for %s → event %s", msg.Method, msg.RecipientEmail, msg.EventUID)
 		return nil
 	}
 
-	var se *airsend.SendError
+	var se *driver.SendError
 	if errors.As(err, &se) && !se.Retryable {
 		svc.store.UpdateSchedulingMessageStatus(ctx, msg.ID, "failed", err.Error())
-		log.Printf("scheduling: airsend-api refused %s for %s (no retry): %v", msg.Method, msg.RecipientEmail, err)
+		log.Printf("scheduling: mail relay refused %s for %s (no retry): %v", msg.Method, msg.RecipientEmail, err)
 		return nil
 	}
 
@@ -73,11 +73,11 @@ func (svc *Service) sendViaAirsend(ctx context.Context, job *jobs.Job, msg *mode
 	if se != nil {
 		hint = se.RetryAfter
 	}
-	return jobs.WithRetryAfter(fmt.Errorf("airsend delivery for %s: %w", msg.RecipientEmail, err), hint)
+	return jobs.WithRetryAfter(fmt.Errorf("relay delivery for %s: %w", msg.RecipientEmail, err), hint)
 }
 
 // buildCalendarMail turns a scheduling message into the v1 request body.
-func (svc *Service) buildCalendarMail(ctx context.Context, job *jobs.Job, msg *models.SchedulingMessage, event *models.Event) (*airsend.CalendarMail, error) {
+func (svc *Service) buildCalendarMail(ctx context.Context, job *jobs.Job, msg *models.SchedulingMessage, event *models.Event) (*driver.CalendarMail, error) {
 	// A cancelled (deleted) event is gone from the store: read it back from the message's .ics
 	if event == nil && msg.RawICS != "" {
 		if evs, err := ics.ParseICSAll(msg.RawICS, msg.TenantID, senderAccountID(msg), ""); err == nil && len(evs) > 0 {
@@ -95,10 +95,10 @@ func (svc *Service) buildCalendarMail(ctx context.Context, job *jobs.Job, msg *m
 
 	var attendees []models.Attendee
 	_ = json.Unmarshal(event.Attendees, &attendees)
-	guests := make([]airsend.Attendee, 0, len(attendees))
-	recipient := airsend.Person{Email: msg.RecipientEmail}
+	guests := make([]driver.Attendee, 0, len(attendees))
+	recipient := driver.Person{Email: msg.RecipientEmail}
 	for _, a := range attendees {
-		guests = append(guests, airsend.Attendee{Email: a.Email, Name: a.DisplayName, Role: a.Role, Status: a.Status})
+		guests = append(guests, driver.Attendee{Email: a.Email, Name: a.DisplayName, Role: a.Role, Status: a.Status})
 		if strings.EqualFold(a.Email, msg.RecipientEmail) {
 			recipient.Name = a.DisplayName
 		}
@@ -116,7 +116,7 @@ func (svc *Service) buildCalendarMail(ctx context.Context, job *jobs.Job, msg *m
 		}
 	}
 
-	ev := airsend.Event{
+	ev := driver.Event{
 		UID:            event.UID,
 		Sequence:       event.Sequence,
 		Summary:        event.Summary,
@@ -134,13 +134,13 @@ func (svc *Service) buildCalendarMail(ctx context.Context, job *jobs.Job, msg *m
 		ev.End = event.DTEnd.UTC().Format(time.RFC3339)
 	}
 
-	mail := &airsend.CalendarMail{
+	mail := &driver.CalendarMail{
 		Version:   1,
 		MessageID: msg.ID,
 		Type:      mailType,
 		Method:    msg.Method,
 		TenantID:  msg.TenantID,
-		Sender:    airsend.Sender{AccountID: sender.ID, Email: sender.Email, Name: sender.Name},
+		Sender:    driver.Sender{AccountID: sender.ID, Email: sender.Email, Name: sender.Name},
 		Recipient: recipient,
 		Event:     ev,
 		ICS:       msg.RawICS,
@@ -149,9 +149,9 @@ func (svc *Service) buildCalendarMail(ctx context.Context, job *jobs.Job, msg *m
 	}
 	if msg.Method == "REQUEST" {
 		acc, tent, decl := svc.rsvpLinks(msg, event)
-		mail.RSVP = &airsend.RSVP{AcceptURL: acc, TentativeURL: tent, DeclineURL: decl}
+		mail.RSVP = &driver.RSVP{AcceptURL: acc, TentativeURL: tent, DeclineURL: decl}
 		add := svc.addToCalendarLinks(msg, event)
-		mail.AddToCalendar = &airsend.AddToCalendar{GoogleURL: add.Google, OutlookURL: add.Outlook, ICSURL: add.ICS}
+		mail.AddToCalendar = &driver.AddToCalendar{GoogleURL: add.Google, OutlookURL: add.Outlook, ICSURL: add.ICS}
 	}
 	return mail, nil
 }

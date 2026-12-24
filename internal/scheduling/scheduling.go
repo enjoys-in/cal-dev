@@ -11,8 +11,8 @@ import (
 	"sync"
 	"time"
 
-	"github.com/enjoys-in/cal-dev/internal/airsend"
 	"github.com/enjoys-in/cal-dev/internal/crypto"
+	"github.com/enjoys-in/cal-dev/internal/driver"
 	"github.com/enjoys-in/cal-dev/internal/ics"
 	"github.com/enjoys-in/cal-dev/internal/jobs"
 	"github.com/enjoys-in/cal-dev/internal/models"
@@ -27,9 +27,9 @@ import (
 type Service struct {
 	store         *store.Store
 	queue         *jobs.Queue
-	airsend       *airsend.Client // internal accounts' calendar mail via airsend-api (nil = off)
-	serverSMTP    *smtp.Config    // server-wide SMTP server (nil = off)
-	relayLabel    string          // what users see for the relay option
+	relay         driver.MailRelay // calendar mail of host-linked accounts, e.g. airsend-api (nil = off)
+	serverSMTP    *smtp.Config     // server-wide SMTP server (nil = off)
+	relayLabel    string           // what users see for the relay option
 	jwtSecret     string
 	publicBaseURL string
 }

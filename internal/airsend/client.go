@@ -18,13 +18,13 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
-	"fmt"
 	"io"
 	"net/http"
 	"strconv"
 	"strings"
 	"time"
 
+	"github.com/enjoys-in/cal-dev/internal/driver"
 	"github.com/enjoys-in/cal-dev/internal/version"
 )
 
@@ -47,100 +47,25 @@ func New(url, token, secret string, timeout time.Duration) *Client {
 	return &Client{url: url, token: token, secret: secret, http: &http.Client{Timeout: timeout}}
 }
 
-// Person is a name + email.
-type Person struct {
-	Email string `json:"email"`
-	Name  string `json:"name,omitempty"`
-}
-
-// Sender is the Airsend account the email is sent from.
-type Sender struct {
-	AccountID int    `json:"account_id"`
-	Email     string `json:"email"`
-	Name      string `json:"name,omitempty"`
-}
-
-// Attendee is one guest of the event.
-type Attendee struct {
-	Email  string `json:"email"`
-	Name   string `json:"name,omitempty"`
-	Role   string `json:"role,omitempty"`
-	Status string `json:"status,omitempty"`
-}
-
-// Event is the part of the event the email shows.
-type Event struct {
-	UID            string     `json:"uid"`
-	Sequence       int        `json:"sequence"`
-	Summary        string     `json:"summary"`
-	Description    string     `json:"description,omitempty"`
-	Location       string     `json:"location,omitempty"`
-	MeetingURL     string     `json:"meeting_url,omitempty"`
-	Start          string     `json:"start"`
-	End            string     `json:"end,omitempty"`
-	AllDay         bool       `json:"all_day"`
-	TimeZone       string     `json:"time_zone,omitempty"`
-	RecurrenceRule string     `json:"recurrence_rule,omitempty"`
-	Organizer      string     `json:"organizer,omitempty"`
-	Attendees      []Attendee `json:"attendees,omitempty"`
-}
-
-// RSVP holds the one-click answer links of CalDev's public RSVP page for this recipient.
-type RSVP struct {
-	AcceptURL    string `json:"accept_url"`
-	TentativeURL string `json:"tentative_url"`
-	DeclineURL   string `json:"decline_url"`
-}
-
-// AddToCalendar holds the "Add to calendar" links of an invitation: prefilled Google Calendar
-// and Outlook.com pages, and a download of the event's .ics (Apple Calendar and other apps).
-type AddToCalendar struct {
-	GoogleURL  string `json:"google_url"`
-	OutlookURL string `json:"outlook_url"`
-	ICSURL     string `json:"ics_url"`
-}
-
-// CalendarMail is the v1 request body of POST /internal/calendar/mail.
-type CalendarMail struct {
-	Version   int    `json:"version"`
-	MessageID string `json:"message_id"` // scheduling_messages.id — idempotency key
-	Type      string `json:"type"`       // invitation | update | cancellation | reply
-	Method    string `json:"method"`     // REQUEST | CANCEL | REPLY
-	TenantID  int    `json:"tenant_id"`
-	Sender    Sender `json:"sender"`
-	Recipient Person `json:"recipient"`
-	Event     Event  `json:"event"`
-	ICS       string `json:"ics"`
-	RSVP      *RSVP  `json:"rsvp,omitempty"`
-	Attempt   int    `json:"attempt"`
-	CreatedAt string `json:"created_at"`
-
-	// REQUEST only
-	AddToCalendar *AddToCalendar `json:"add_to_calendar,omitempty"`
-}
-
-// SendError is a failed call. Retryable says whether trying again later can help;
-// RetryAfter is the receiver's Retry-After hint (0 = none).
-type SendError struct {
-	Status     int
-	Retryable  bool
-	RetryAfter time.Duration
-	Message    string
-}
-
-func (e *SendError) Error() string {
-	if e.Status == 0 {
-		return "airsend: " + e.Message
-	}
-	return fmt.Sprintf("airsend: HTTP %d: %s", e.Status, e.Message)
-}
+// The request types are the driver package's: CalDev builds a driver.CalendarMail and this
+// client sends it as the JSON body.
+type (
+	Person        = driver.Person
+	Sender        = driver.Sender
+	Attendee      = driver.Attendee
+	Event         = driver.Event
+	RSVP          = driver.RSVP
+	AddToCalendar = driver.AddToCalendar
+	CalendarMail  = driver.CalendarMail
+	SendError     = driver.SendError
+)
 
 // SendCalendarMail delivers one email request. nil means airsend-api accepted it
 // (202) or had already handled this message id (409).
 func (c *Client) SendCalendarMail(ctx context.Context, mail *CalendarMail) error {
 	body, err := json.Marshal(mail)
 	if err != nil {
-		return &SendError{Message: "marshal: " + err.Error()}
+		return &SendError{Relay: "airsend", Message: "marshal: " + err.Error()}
 	}
 
 	ts := strconv.FormatInt(time.Now().Unix(), 10)
@@ -150,7 +75,7 @@ func (c *Client) SendCalendarMail(ctx context.Context, mail *CalendarMail) error
 
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, c.url, bytes.NewReader(body))
 	if err != nil {
-		return &SendError{Message: "request: " + err.Error()}
+		return &SendError{Relay: "airsend", Message: "request: " + err.Error()}
 	}
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("Authorization", "Bearer "+c.token)
@@ -162,7 +87,7 @@ func (c *Client) SendCalendarMail(ctx context.Context, mail *CalendarMail) error
 	resp, err := c.http.Do(req)
 	if err != nil {
 		// network error / timeout: airsend-api may be down or restarting
-		return &SendError{Retryable: true, Message: err.Error()}
+		return &SendError{Relay: "airsend", Retryable: true, Message: err.Error()}
 	}
 	defer resp.Body.Close()
 	respBody, _ := io.ReadAll(io.LimitReader(resp.Body, 4096))
@@ -174,7 +99,7 @@ func (c *Client) SendCalendarMail(ctx context.Context, mail *CalendarMail) error
 		return nil // already handled on an earlier attempt
 	}
 
-	e := &SendError{Status: resp.StatusCode, Message: responseMessage(respBody)}
+	e := &SendError{Relay: "airsend", Status: resp.StatusCode, Message: responseMessage(respBody)}
 	switch {
 	case resp.StatusCode == http.StatusTooManyRequests,
 		resp.StatusCode == http.StatusRequestTimeout,
