@@ -264,7 +264,7 @@ All configuration via environment variables. See `.env.example` for the full lis
 | `AVAILABILITY_ORG_VISIBLE` | `false` | Let users with the same non-empty `mail_accounts.tenant_name` see each other's free/busy without an explicit share. Only enable if `tenant_name` really identifies an organisation |
 | `SSE_HEARTBEAT_SECONDS` | `20` | Keep-alive interval for `/jmap/eventsource` |
 | `MCP_ENABLED` | `true` | Serve the MCP endpoint `/mcp` and its OAuth protected-resource metadata |
-| `MCP_AUTHORIZATION_SERVERS` | `https://api.airsend.in` (airsend mode), none (standalone) | Comma-separated OAuth authorization server issuer URLs: listed as `authorization_servers` in `/.well-known/oauth-protected-resource/mcp` and accepted as the `iss` of OAuth access tokens. Set it to an empty value to advertise none |
+| `MCP_AUTHORIZATION_SERVERS` | `https://api.airsend.in` (airsend mode), `CALDEV_PUBLIC_URL` (standalone) | Comma-separated OAuth authorization server issuer URLs: listed as `authorization_servers` in `/.well-known/oauth-protected-resource/mcp` and accepted as the `iss` of OAuth access tokens. In standalone, listing `CALDEV_PUBLIC_URL` turns on CalDev's own OAuth server (`/oauth/*`). Set it to an empty value to advertise none |
 | `AIRSEND_MCP_INTROSPECT_URL` | derived from `AIRSEND_INTERNAL_URL` | airsend-api route that checks `as_mcp_` API keys (airsend mode only) |
 | `MCP_ACCESS_TOKEN_KEY_LABEL` | `airsend:mcp:access-token:v1` | Label of the OAuth access-token key, `HMAC-SHA256(AUTH_JWT_SECRET, label)`. Must match the authorization server |
 | `BRAND_NAME` | `Airsend` | Product name: email footer "Sent with <name> Calendar", `.ics` `PRODID` `-//<name>//Calendar//EN`, MCP server "<name> Calendar" |
@@ -323,6 +323,33 @@ Only served with `CALDEV_MODE=standalone` (`404` otherwise: in airsend mode keys
 start with `as_mcp_`, are stored hashed in `caldev.mcp_keys` and checked in CalDev's database, with no cache, so a
 revoked key stops working at once. `expires_in_days`: 0–3650, 0 or missing = never. At most 20 active keys per user.
 
+### OAuth Server (standalone only)
+```
+GET  /.well-known/oauth-authorization-server → Metadata (RFC 8414)
+POST /oauth/register                         → Dynamic client registration (RFC 7591)
+GET  /oauth/authorize                        → Sign-in and consent page
+POST /oauth/authorize                        → Email + app password, then Allow or Cancel
+POST /oauth/token                            → authorization_code (PKCE S256 required) or refresh_token
+POST /oauth/revoke                           → Revoke a refresh token (RFC 7009)
+GET    /api/oauth-apps/            → Apps you allowed
+DELETE /api/oauth-apps/:client_id  → Disconnect an app (its refresh tokens are revoked)
+```
+With `CALDEV_MODE=standalone`, CalDev is the OAuth server for Claude, ChatGPT and other apps with a connector screen.
+Add `https://<your CalDev>/mcp` as a custom connector. The app finds this server from the `/mcp` 401 answer, registers
+itself, and sends the user to the sign-in page. The user signs in with their email and an **app password**: there is no
+separate login and no session, so every connection asks again. Failed sign-ins count toward the same lockout as CalDAV.
+
+- **Access tokens** are the JWTs `/mcp` checks (`typ: at+jwt`, `iss` = `CALDEV_PUBLIC_URL`, `aud` = `/mcp`) and last
+  1 hour.
+- **Refresh tokens** last 30 days, are stored hashed and are replaced on every use. Presenting a replaced refresh token,
+  or reusing a code, ends that sign-in.
+- **Disconnecting an app** stops its refresh; an access token it already holds works until it expires.
+- **Where it is served:** only while `MCP_AUTHORIZATION_SERVERS` lists `CALDEV_PUBLIC_URL` (the standalone default).
+  Set `MCP_AUTHORIZATION_SERVERS` to another server or to an empty value to turn it off. `CALDEV_PUBLIC_URL` must be
+  the public `https` URL clients use.
+- **Clients:** registration is open but limited to 20 per hour per IP address. Redirect URIs must be `https`,
+  `http://localhost` (any port) or an app scheme like `cursor://`. Unused clients are deleted after 90 days.
+
 ### User Onboarding
 ```
 POST /api/users/onboard   (alias: /api/calendar/onboard)   {"email": "...", "name": "..."}
@@ -362,13 +389,14 @@ OAuth authorization server; CalDev only checks credentials. `Authorization: Bear
 |---|---|---|
 | OAuth access token (JWT, `typ: at+jwt`) | Claude, ChatGPT and other apps with a connector screen: they register, the user signs in and clicks Allow on `airsend.in/v2/oauth/authorize`, and the app renews the 1-hour token with its refresh token | Locally: signature with a key derived from `AUTH_JWT_SECRET` and `MCP_ACCESS_TOKEN_KEY_LABEL` (never the login secret itself), `iss` in `MCP_AUTHORIZATION_SERVERS`, `aud` = `<CALDEV_PUBLIC_URL>/mcp`, scope `calendar` |
 | Personal API key (`as_mcp_...`) | Claude Code, Cursor, scripts: created in Airsend Settings → AI connectors | With airsend-api (`/api/v1/internal/mcp/introspect`, signed with `AIRSEND_INTERNAL_TOKEN`/`_SECRET`), cached 60 s |
+| OAuth access token, standalone | Same apps: they register with CalDev itself, and the user allows them on CalDev's sign-in page with email + app password | Locally, as above, with `iss` = `CALDEV_PUBLIC_URL` (see [OAuth server](#oauth-server-standalone-only)) |
 | Personal API key (`as_mcp_...`), standalone | Same, created with `POST /api/mcp-keys` | In CalDev's database (`caldev.mcp_keys`), not cached; Airsend is never called |
 | Airsend login JWT | Development, direct use | As in JMAP |
 
 Every credential must also map to an active CalDev account. Without a valid one the answer is `401` with
 `WWW-Authenticate: Bearer resource_metadata="<CALDEV_PUBLIC_URL>/.well-known/oauth-protected-resource/mcp"`, whose
-`authorization_servers` come from `MCP_AUTHORIZATION_SERVERS` (default `https://api.airsend.in` in airsend mode, none in
-standalone, where clients connect with an API key).
+`authorization_servers` come from `MCP_AUTHORIZATION_SERVERS` (default `https://api.airsend.in` in airsend mode, CalDev's
+own URL in standalone).
 
 Tools: `get_current_user`, `list_calendars`, `list_events`, `get_event`, `create_event`, `update_event`,
 `delete_event`, `get_availability`. They run through the JMAP methods, so invitations, updates and cancellations are

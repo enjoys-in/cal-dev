@@ -411,6 +411,7 @@ func AppHeaders(appCfg *config.AppConfig) fiber.Handler {
 			strings.HasPrefix(path, "/dav/") || strings.HasPrefix(path, "/feeds/") ||
 			path == "/jmap/eventsource" ||
 			path == "/mcp" || // MCP clients send only their bearer token
+			strings.HasPrefix(path, "/oauth/") || // OAuth clients and the sign-in page (standalone)
 
 			path == "/api/public/rsvp" || path == "/api/public/ics" || // opened from an email by people outside the app
 			strings.HasPrefix(path, "/api/calendar/onboard") ||
@@ -545,6 +546,13 @@ func CORSHeaders() fiber.Handler {
 			}
 			c.Set("Access-Control-Expose-Headers", "ETag, DAV, Allow, Lock-Token")
 			c.Set("Access-Control-Max-Age", "86400")
+		} else if origin != "" && publicCORSPath(c.Path()) {
+			// OAuth discovery, registration, token and revocation are called by browser-based MCP
+			// clients from any origin. They use no cookies, so any origin may read the answers.
+			c.Set("Access-Control-Allow-Origin", "*")
+			c.Set("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
+			c.Set("Access-Control-Allow-Headers", "Authorization, Content-Type, MCP-Protocol-Version")
+			c.Set("Access-Control-Max-Age", "86400")
 		}
 
 		if c.Method() == "OPTIONS" {
@@ -558,4 +566,15 @@ func CORSHeaders() fiber.Handler {
 
 		return c.Next()
 	}
+}
+
+// publicCORSPath: endpoints any origin may call without credentials (OAuth discovery and the
+// client-facing OAuth endpoints; not the sign-in page).
+func publicCORSPath(path string) bool {
+	switch path {
+	case "/.well-known/oauth-authorization-server", "/.well-known/oauth-protected-resource",
+		"/.well-known/oauth-protected-resource/mcp", "/oauth/register", "/oauth/token", "/oauth/revoke":
+		return true
+	}
+	return false
 }

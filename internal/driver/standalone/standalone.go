@@ -54,3 +54,6 @@ func CheckKey(keys driver.KeyStore) func(context.Context, string) (driver.KeyInf
 		return info, nil
 	}
 }
+
+// IssuesOAuth: users sign in to CalDev itself, so CalDev is the OAuth server for MCP clients.
+func (d *Driver) IssuesOAuth() bool { return true }

@@ -20,6 +20,9 @@ What it checks:
 - the email footer and the .ics `PRODID` carry the default brand (Airsend, powered by Enjoys)
 - with `CALDEV_MODE=standalone`, `/api/mcp-keys` creates `as_mcp_` keys that `/mcp` accepts (checked in
   CalDev's database) and refuses as soon as they are revoked
+- in standalone CalDev is the OAuth server: an MCP client registers itself, the user allows it with
+  email + app password (a wrong one is refused), the code is exchanged once (PKCE) for tokens that
+  `/mcp` accepts, the refresh token rotates, and a disconnected app can no longer refresh
 - `cmd/token` signs a JWT that onboards a new account and works on JMAP; it refuses to run without
   `AUTH_JWT_SECRET`
 - migration 013 is applied, and the database refuses unknown modes
