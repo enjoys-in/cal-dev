@@ -12,6 +12,10 @@ only decides three things:
 
 Any part may be `nil`. The contract is in [`internal/driver/driver.go`](../internal/driver/driver.go).
 
+A driver may also implement `driver.OAuthIssuer` (`IssuesOAuth() bool`). This says its users sign in to CalDev itself with
+an app password, so CalDev runs its own OAuth server for MCP clients (`/oauth/*`, see
+[API Reference §9b](API_REFERENCE.md)). `standalone` does this. `airsend` does not: airsend-api is the OAuth server there.
+
 ## How CalDev uses each part
 
 **Directory.** The first time an email signs in, is onboarded or is invited, CalDev asks

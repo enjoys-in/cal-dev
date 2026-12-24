@@ -28,6 +28,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/rand"
+	"crypto/sha256"
 	"database/sql"
 	"encoding/base64"
 	"encoding/hex"
@@ -41,6 +42,7 @@ import (
 	"net/http"
 	netmail "net/mail"
 	"net/textproto"
+	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -800,6 +802,107 @@ func main() {
 	check("revoke the key", code == 200, code)
 	code, _ = mcpInit(made.Result.Key)
 	check("a revoked key is refused at once", code == 401, code)
+
+	// ---- 10d. CalDev's own OAuth server (standalone) ----
+	fmt.Println("== 10d. OAuth: client registration, app-password sign-in, tokens (CALDEV_MODE=standalone)")
+	code, b = client{}.do("GET", "/.well-known/oauth-protected-resource/mcp", nil, nil)
+	check("protected-resource metadata names CalDev as the authorization server", code == 200 && strings.Contains(string(b), `"authorization_servers":["`+base+`"]`), code, " ", trim(string(b)))
+	var asMeta struct {
+		Issuer       string `json:"issuer"`
+		Registration string `json:"registration_endpoint"`
+	}
+	code, b = client{}.do("GET", "/.well-known/oauth-authorization-server", nil, nil)
+	_ = json.Unmarshal(b, &asMeta)
+	check("authorization server metadata", code == 200 && asMeta.Issuer == base && asMeta.Registration == base+"/oauth/register", code, " ", trim(string(b)))
+
+	code, b = client{}.do("POST", "/oauth/register", map[string]any{"client_name": "E2E Connector",
+		"redirect_uris": []string{"http://127.0.0.1:9/callback"}, "token_endpoint_auth_method": "none"}, nil)
+	var reg struct {
+		ClientID string `json:"client_id"`
+	}
+	_ = json.Unmarshal(b, &reg)
+	check("an MCP client registers itself", code == 201 && reg.ClientID != "", code, " ", trim(string(b)))
+
+	code, b = alice.do("POST", "/api/app-passwords/", map[string]any{"label": "OAuth e2e"}, nil)
+	var ap struct {
+		Result struct {
+			Password string `json:"password"`
+		}
+	}
+	_ = json.Unmarshal(b, &ap)
+	check("alice makes an app password", code == 201 && ap.Result.Password != "", code)
+
+	noFollow := &http.Client{CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+	form := func(path string, v url.Values) (int, http.Header, string) {
+		resp, err := noFollow.PostForm(base+path, v)
+		if err != nil {
+			return 0, nil, err.Error()
+		}
+		defer resp.Body.Close()
+		rb, _ := io.ReadAll(resp.Body)
+		return resp.StatusCode, resp.Header, string(rb)
+	}
+	verifier := randHex(32)
+	sum := sha256.Sum256([]byte(verifier))
+	authz := url.Values{"response_type": {"code"}, "client_id": {reg.ClientID}, "redirect_uri": {"http://127.0.0.1:9/callback"},
+		"state": {"e2e-state"}, "code_challenge": {base64.RawURLEncoding.EncodeToString(sum[:])},
+		"code_challenge_method": {"S256"}, "resource": {base + "/mcp"}, "scope": {"calendar"}}
+	resp, err := noFollow.Get(base + "/oauth/authorize?" + authz.Encode())
+	page := ""
+	if err == nil {
+		pb, _ := io.ReadAll(resp.Body)
+		resp.Body.Close()
+		page = string(pb)
+		code = resp.StatusCode
+	}
+	check("the sign-in page names the app, with the Airsend · Powered by Enjoys branding", err == nil && code == 200 && strings.Contains(page, "Allow E2E Connector?") && strings.Contains(page, "Airsend Calendar") && strings.Contains(page, "Powered by Enjoys"), code)
+
+	authz.Set("email", "alice@e2e.test")
+	authz.Set("password", "not-the-password")
+	authz.Set("action", "allow")
+	code, _, page = form("/oauth/authorize", authz)
+	check("a wrong app password is refused on the page", code == 401 && strings.Contains(page, "Wrong email or app password"), code)
+	authz.Set("password", ap.Result.Password)
+	code, hdr, _ := form("/oauth/authorize", authz)
+	loc, _ := url.Parse(hdr.Get("Location"))
+	authCode := ""
+	if loc != nil {
+		authCode = loc.Query().Get("code")
+	}
+	check("allowing redirects back with a code, the state and iss", code == 303 && authCode != "" &&
+		loc.Query().Get("state") == "e2e-state" && loc.Query().Get("iss") == base, code, " ", hdr.Get("Location"))
+
+	var toks struct {
+		Access  string `json:"access_token"`
+		Refresh string `json:"refresh_token"`
+		Expires int    `json:"expires_in"`
+	}
+	code, _, body = form("/oauth/token", url.Values{"grant_type": {"authorization_code"}, "code": {authCode},
+		"client_id": {reg.ClientID}, "redirect_uri": {"http://127.0.0.1:9/callback"}, "code_verifier": {verifier}})
+	_ = json.Unmarshal([]byte(body), &toks)
+	check("the code is exchanged for tokens (PKCE)", code == 200 && toks.Access != "" && toks.Refresh != "" && toks.Expires == 3600, code, " ", trim(body))
+	code, body = mcpInit(toks.Access)
+	check("MCP accepts CalDev's access token", code == 200 && strings.Contains(body, "serverInfo"), code, " ", trim(body))
+	code, _, body = form("/oauth/token", url.Values{"grant_type": {"authorization_code"}, "code": {authCode},
+		"client_id": {reg.ClientID}, "code_verifier": {verifier}})
+	check("a code works only once", code == 400 && strings.Contains(body, "invalid_grant"), code)
+
+	// The reuse above revoked that sign-in; sign in again for the rest.
+	code, hdr, _ = form("/oauth/authorize", authz)
+	loc, _ = url.Parse(hdr.Get("Location"))
+	code, _, body = form("/oauth/token", url.Values{"grant_type": {"authorization_code"}, "code": {loc.Query().Get("code")},
+		"client_id": {reg.ClientID}, "code_verifier": {verifier}})
+	_ = json.Unmarshal([]byte(body), &toks)
+	code, b = alice.do("GET", "/api/oauth-apps/", nil, nil)
+	check("alice sees the connected app", code == 200 && strings.Contains(string(b), reg.ClientID) && strings.Contains(string(b), "E2E Connector"), code, " ", trim(string(b)))
+	oldRefresh := toks.Refresh
+	code, _, body = form("/oauth/token", url.Values{"grant_type": {"refresh_token"}, "refresh_token": {oldRefresh}, "client_id": {reg.ClientID}})
+	_ = json.Unmarshal([]byte(body), &toks)
+	check("the refresh token gives new tokens", code == 200 && toks.Refresh != "" && toks.Refresh != oldRefresh, code, " ", trim(body))
+	code, _ = alice.do("DELETE", "/api/oauth-apps/"+reg.ClientID, nil, nil)
+	check("alice disconnects the app", code == 200, code)
+	code, _, body = form("/oauth/token", url.Values{"grant_type": {"refresh_token"}, "refresh_token": {toks.Refresh}, "client_id": {reg.ClientID}})
+	check("a disconnected app cannot refresh", code == 400 && strings.Contains(body, "invalid_grant"), code)
 
 	// ---- 11. a server with no way to send ----
 	fmt.Println("== 11. restart without server SMTP: nothing configured")

@@ -361,3 +361,44 @@ func NormalizeMailDelivery(mode string) string {
 	}
 	return ""
 }
+
+// OAuthClient is an app registered with CalDev's OAuth server (RFC 7591), standalone only.
+type OAuthClient struct {
+	ClientID     string     `json:"client_id"`
+	ClientName   string     `json:"client_name"`
+	RedirectURIs []string   `json:"redirect_uris"`
+	AuthMethod   string     `json:"token_endpoint_auth_method"` // none | client_secret_post | client_secret_basic
+	CreatedAt    time.Time  `json:"created_at"`
+	LastUsedAt   *time.Time `json:"last_used_at,omitempty"`
+}
+
+// OAuthCode is an authorization code waiting to be exchanged (the code itself is never stored).
+type OAuthCode struct {
+	ClientID      string
+	UserID        int
+	RedirectURI   string
+	CodeChallenge string // PKCE S256
+	Scope         string
+	Resource      string
+	FamilyID      string // refresh tokens issued for this code
+	ExpiresAt     time.Time
+}
+
+// OAuthRefreshToken is a refresh token (the token itself is never stored). Tokens of one sign-in
+// share FamilyID; each use replaces the token with a new one.
+type OAuthRefreshToken struct {
+	FamilyID  string
+	ClientID  string
+	UserID    int
+	Scope     string
+	Resource  string
+	ExpiresAt time.Time
+}
+
+// OAuthApp is an app a user has allowed (it holds a live refresh token).
+type OAuthApp struct {
+	ClientID    string     `json:"client_id"`
+	ClientName  string     `json:"client_name"`
+	ConnectedAt time.Time  `json:"connected_at"`
+	LastUsedAt  *time.Time `json:"last_used_at,omitempty"`
+}

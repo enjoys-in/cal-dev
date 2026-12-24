@@ -259,3 +259,11 @@ func Open(name string, deps Deps) (Driver, error) {
 	}
 	return f(deps)
 }
+
+// OAuthIssuer is implemented by a driver whose users sign in to CalDev itself (with an app
+// password), so CalDev runs its own OAuth authorization server for MCP clients
+// (internal/oauthserver). It is served when MCP_AUTHORIZATION_SERVERS lists CALDEV_PUBLIC_URL,
+// which is the default for such a driver.
+type OAuthIssuer interface {
+	IssuesOAuth() bool
+}

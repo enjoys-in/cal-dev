@@ -536,6 +536,67 @@ DELETE /api/mcp-keys/:id                                      → 200 (404 if no
 
 ---
 
+## 9b. OAuth Server — `/oauth/` (standalone only)
+
+Served when `CALDEV_MODE=standalone` and `MCP_AUTHORIZATION_SERVERS` lists `CALDEV_PUBLIC_URL` (the default there). These endpoints are for MCP clients (Claude, ChatGPT, IDEs). A web app only needs the connected-apps routes at the end.
+
+**Discovery**
+```
+GET /.well-known/oauth-protected-resource/mcp → { "resource": "<public>/mcp", "authorization_servers": ["<public>"], … }
+GET /.well-known/oauth-authorization-server   → issuer, authorization/token/registration/revocation endpoints,
+                                                code_challenge_methods_supported ["S256"], scopes_supported ["calendar"]
+```
+
+**Registration (RFC 7591).** Open to anyone; 20 per hour per IP address.
+```
+POST /oauth/register  {"client_name": "Claude", "redirect_uris": ["https://claude.ai/api/mcp/auth_callback"],
+                       "token_endpoint_auth_method": "none"}
+→ 201 { "client_id": "…", "client_name": "Claude", "redirect_uris": […], "grant_types": ["authorization_code","refresh_token"],
+        "response_types": ["code"], "token_endpoint_auth_method": "none", "scope": "calendar" }
+```
+- `token_endpoint_auth_method`: `none` (public), `client_secret_post` or `client_secret_basic` (the default). The last two return `client_secret`, shown once.
+- `redirect_uris`: 1–10. Each must be `https`, `http` on localhost/127.0.0.1/[::1], or an app scheme (e.g. `cursor://…`); no fragments.
+- Errors: `400 {"error": "invalid_redirect_uri" | "invalid_client_metadata", "error_description": "…"}`, `429 slow_down`.
+
+**Authorization.** A browser page, with no session.
+```
+GET /oauth/authorize?response_type=code&client_id=…&redirect_uri=…&state=…
+                    &code_challenge=<base64url(sha256(verifier))>&code_challenge_method=S256&resource=<public>/mcp
+```
+- **The page:** shows the app's name and where the user will be sent, and asks for email + app password. Allow sends the user to `redirect_uri?code=…&state=…&iss=<public>`. Cancel sends `error=access_denied`.
+- **Unknown client or unregistered `redirect_uri`:** an error page, never a redirect.
+- **Other request errors** go back to the app as `error=…`:
+  - `unsupported_response_type`;
+  - `invalid_request`, when PKCE is missing;
+  - `invalid_target`, when `resource` is not `/mcp`.
+- **Loopback redirects** may use any port.
+- **Scope:** `calendar` is always what is granted.
+- **Codes** last 5 minutes and work once.
+
+**Token** (`application/x-www-form-urlencoded`)
+```
+POST /oauth/token  grant_type=authorization_code&code=…&code_verifier=…&client_id=…[&redirect_uri=…]
+POST /oauth/token  grant_type=refresh_token&refresh_token=…&client_id=…
+→ 200 { "access_token": "<JWT>", "token_type": "Bearer", "expires_in": 3600, "refresh_token": "…", "scope": "calendar" }
+```
+- **Client authentication:** public clients send `client_id`. Confidential clients use HTTP Basic or `client_secret` in the form.
+- **Access token:** HS256 JWT, `typ: at+jwt`. Claims: `iss` = public URL, `aud` = `<public>/mcp`, `sub` = account id, `email`, `client_id`, `scope`, `exp` (1 hour).
+- **Refresh tokens** last 30 days and are replaced on every refresh. Reusing a replaced one, or reusing a code, revokes that sign-in.
+- **Errors:** `400 invalid_grant | invalid_request | unsupported_grant_type | invalid_target`, `401 invalid_client`.
+
+**Revocation (RFC 7009)**
+```
+POST /oauth/revoke  token=<refresh token>  (+ client authentication)  → 200 (always, for an unknown token too)
+```
+
+**Connected apps (JWT)**
+```
+GET    /api/oauth-apps/             → { "apps": [ { "client_id", "client_name", "connected_at", "last_used_at" } ] }
+DELETE /api/oauth-apps/:client_id   → 200 (404 if not connected): its refresh tokens are revoked
+```
+
+---
+
 ## 10. JMAP API
  — `/jmap/`
 
@@ -795,6 +856,13 @@ All JSON field names match these models exactly.
 | `GET` | `/api/mcp-keys/` | JWT (standalone) | List your MCP API keys |
 | `POST` | `/api/mcp-keys/` | JWT (standalone) | Create an MCP API key `as_mcp_…` (shown once) |
 | `DELETE` | `/api/mcp-keys/:id` | JWT (standalone) | Revoke one of your MCP API keys |
+| `GET` | `/.well-known/oauth-authorization-server` | None (standalone) | OAuth server metadata (RFC 8414) |
+| `POST` | `/oauth/register` | None (standalone) | Register an OAuth client (RFC 7591) |
+| `GET`/`POST` | `/oauth/authorize` | Email + app password on the page (standalone) | Sign-in and consent |
+| `POST` | `/oauth/token` | OAuth client (standalone) | Exchange a code or refresh token |
+| `POST` | `/oauth/revoke` | OAuth client (standalone) | Revoke a refresh token |
+| `GET` | `/api/oauth-apps/` | JWT (standalone) | Apps you allowed |
+| `DELETE` | `/api/oauth-apps/:client_id` | JWT (standalone) | Disconnect an app |
 | `GET` | `/api/admin/api-keys` | Admin key | List all keys (`?owner_email=`) |
 | `POST` | `/api/admin/api-keys` | Admin key | Create a key for any owner email |
 | `DELETE` | `/api/admin/api-keys/:id` | Admin key | Revoke any key |

@@ -227,10 +227,17 @@ func TestMCPAuthorizationServersDefault(t *testing.T) {
 	if got := Load().MCP.AuthorizationServers; len(got) != 1 || got[0] != DefaultMCPAuthorizationServer {
 		t.Fatalf("airsend default = %v", got)
 	}
+	// standalone: CalDev is its own authorization server
 	t.Setenv("CALDEV_MODE", ModeStandalone)
-	if got := Load().MCP.AuthorizationServers; len(got) != 0 {
-		t.Fatalf("standalone must not default to Airsend: %v", got)
+	t.Setenv("CALDEV_PUBLIC_URL", "https://cal.example.org/")
+	if got := Load().MCP.AuthorizationServers; len(got) != 1 || got[0] != "https://cal.example.org" {
+		t.Fatalf("standalone default = %v, want its own URL", got)
 	}
+	t.Setenv("MCP_AUTHORIZATION_SERVERS", "")
+	if got := Load().MCP.AuthorizationServers; len(got) != 0 {
+		t.Fatalf("standalone, empty setting: %v", got)
+	}
+	os.Unsetenv("MCP_AUTHORIZATION_SERVERS")
 	t.Setenv("CALDEV_MODE", ModeAirsend)
 	t.Setenv("MCP_AUTHORIZATION_SERVERS", "")
 	if got := Load().MCP.AuthorizationServers; len(got) != 0 {

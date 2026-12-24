@@ -347,6 +347,10 @@ func Load() *Config {
 		// Standalone never talks to Airsend: no mail route, no MCP key checks.
 		c.Airsend = AirsendConfig{}
 		c.MCP.IntrospectURL = ""
+		// CalDev is its own OAuth server for MCP clients (internal/oauthserver)
+		if _, set := os.LookupEnv("MCP_AUTHORIZATION_SERVERS"); !set {
+			c.MCP.AuthorizationServers = []string{c.Server.PublicURL()}
+		}
 	} else if _, set := os.LookupEnv("MCP_AUTHORIZATION_SERVERS"); !set && (c.Mode == ModeAirsend || c.Mode == "") {
 		c.MCP.AuthorizationServers = []string{DefaultMCPAuthorizationServer}
 	}

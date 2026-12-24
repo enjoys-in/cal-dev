@@ -7,6 +7,7 @@ import (
 	"log"
 	"os"
 	"os/signal"
+	"slices"
 	"strings"
 	"syscall"
 	"time"
@@ -24,6 +25,7 @@ import (
 	"github.com/enjoys-in/cal-dev/internal/jobs"
 	"github.com/enjoys-in/cal-dev/internal/mcpserver"
 	"github.com/enjoys-in/cal-dev/internal/middleware"
+	"github.com/enjoys-in/cal-dev/internal/oauthserver"
 	"github.com/enjoys-in/cal-dev/internal/realtime"
 	"github.com/enjoys-in/cal-dev/internal/response"
 	"github.com/enjoys-in/cal-dev/internal/scheduling"
@@ -107,6 +109,7 @@ func main() {
 		"migrations/012_initial_sync_token.sql",
 		"migrations/013_calendar_mail_delivery.sql",
 		"migrations/014_mcp_keys.sql",
+		"migrations/015_oauth.sql",
 	}
 	// The original layout: schema/full_init.sql already contains what these built. A database
 	// created from that file (no migration history) skips them; 009 onward still run, which is
@@ -412,6 +415,22 @@ func main() {
 			}
 		}
 		mcpBrand := mcpserver.Brand{Name: cfg.Brand.Name, PoweredBy: cfg.Brand.PoweredBy, URL: cfg.Brand.URL}
+		// CalDev's own OAuth server (standalone): when the driver signs users in to CalDev and
+		// MCP_AUTHORIZATION_SERVERS lists CALDEV_PUBLIC_URL (the standalone default).
+		if o, ok := drv.(driver.OAuthIssuer); ok && o.IssuesOAuth() && slices.Contains(cfg.MCP.AuthorizationServers, baseURL) {
+			oauthserver.New(oauthserver.Config{
+				Issuer:    baseURL,
+				Resource:  verifierCfg.Resource,
+				Scope:     verifierCfg.Scope,
+				Key:       verifierCfg.AccessTokenKey,
+				Product:   mcpBrand.Name + " Calendar",
+				PoweredBy: mcpBrand.PoweredBy,
+				BrandURL:  mcpBrand.URL,
+			}, db, authSvc).Routes(app)
+			registerOAuthAppRoutes(app.Group("/api/oauth-apps", middleware.JMAPAuth(authSvc, db)), db)
+			go purgeOAuthLoop(ctx, db.PurgeOAuth)
+			log.Printf("OAuth: CalDev is the authorization server (%s%s): clients register themselves, users allow them with an app password", baseURL, oauthserver.MetadataPath)
+		}
 		app.All(mcpserver.Path, adaptor.HTTPHandler(mcpserver.Handler(mcpserver.Options{
 			PublicURL: baseURL,
 			Verify:    mcpserver.Verifier(verifierCfg),

@@ -17,10 +17,17 @@ bump it and add an entry here in the same commit.
   system (account directory, mail relay, MCP key check) is behind one interface, and
   `CALDEV_MODE` names the driver: `airsend` and `standalone` are built in, and another system can be
   connected with its own driver package. Behaviour of both modes is unchanged.
+- **OAuth server in standalone** (migration `015`, [API Reference §9b](docs/API_REFERENCE.md)): Claude,
+  ChatGPT and other MCP clients register themselves (RFC 7591), the user allows them on CalDev's
+  sign-in page with email + app password, and the app gets 1-hour access tokens and rotating
+  30-day refresh tokens (PKCE S256 required; reusing a code or a replaced refresh token ends the
+  sign-in). Users see and disconnect apps at `/api/oauth-apps`.
+- Standalone carries the same branding as airsend mode (defaults Airsend, powered by Enjoys): emails,
+  `.ics`, MCP and the OAuth sign-in page.
 
 ### Changed
-- `MCP_AUTHORIZATION_SERVERS` defaults to `https://api.airsend.in` in airsend mode (none in
-  standalone). An empty value still advertises none.
+- `MCP_AUTHORIZATION_SERVERS` defaults to `https://api.airsend.in` in airsend mode and to
+  `CALDEV_PUBLIC_URL` in standalone (CalDev's own OAuth server). An empty value still advertises none.
 - `docker-compose.example.yml` runs with `CALDEV_MODE=standalone`.
 
 ### Removed
