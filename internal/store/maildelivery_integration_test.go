@@ -115,3 +115,49 @@ func TestCalendarMailDelivery(t *testing.T) {
 		t.Fatalf("013 again changed the mode: %q", c.MailDelivery)
 	}
 }
+
+// TestSchedulingMessageStatus: a delivered message leaves 'pending' (sent, with sent_at and no
+// error), so a retried or re-delivered job does not send it again; other statuses keep the error.
+func TestSchedulingMessageStatus(t *testing.T) {
+	s := newSyncTestStore(t)
+	ctx := context.Background()
+	newMsg := func() *models.SchedulingMessage {
+		t.Helper()
+		m := &models.SchedulingMessage{ID: uuid.New().String(), TenantID: 7, SenderID: 7, RecipientEmail: "guest@outside.test",
+			EventUID: "ev-" + uuid.New().String(), Method: "REQUEST", Status: "pending", RawICS: "BEGIN:VCALENDAR"}
+		if err := s.CreateSchedulingMessage(ctx, m); err != nil {
+			t.Fatal(err)
+		}
+		return m
+	}
+	read := func(id string) (status, errMsg string, sent bool) {
+		t.Helper()
+		if err := s.db.QueryRow(`SELECT status, error_message, sent_at IS NOT NULL FROM scheduling_messages WHERE id = $1`, id).
+			Scan(&status, &errMsg, &sent); err != nil {
+			t.Fatal(err)
+		}
+		return
+	}
+
+	m := newMsg()
+	if err := s.RecordSchedulingMessageError(ctx, m.ID, "first try failed"); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.UpdateSchedulingMessageStatus(ctx, m.ID, "sent", ""); err != nil {
+		t.Fatalf("mark sent: %v", err)
+	}
+	if status, errMsg, sent := read(m.ID); status != "sent" || !sent || errMsg != "" {
+		t.Fatalf("after sent: status %q sent_at set %v error %q", status, sent, errMsg)
+	}
+	if again, err := s.GetPendingSchedulingMessage(ctx, 7, m.ID); err != nil || again != nil {
+		t.Fatalf("a sent message must not be picked up again: %+v, %v", again, err)
+	}
+
+	m = newMsg()
+	if err := s.UpdateSchedulingMessageStatus(ctx, m.ID, "unconfigured_smtp", "no way to send"); err != nil {
+		t.Fatalf("mark unconfigured: %v", err)
+	}
+	if status, errMsg, sent := read(m.ID); status != "unconfigured_smtp" || sent || errMsg != "no way to send" {
+		t.Fatalf("after unconfigured: status %q sent_at set %v error %q", status, sent, errMsg)
+	}
+}

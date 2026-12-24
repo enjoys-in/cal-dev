@@ -864,13 +864,15 @@ func (s *Store) GetPendingSchedulingMessage(ctx context.Context, tenantID int, i
 }
 
 func (s *Store) UpdateSchedulingMessageStatus(ctx context.Context, id, status, errorMsg string) error {
-	var query string
+	// Postgres refuses a statement given more parameters than it uses, so each branch passes
+	// exactly its own (a 'sent' update used to fail silently and leave the message pending).
 	if status == "sent" {
-		query = `UPDATE scheduling_messages SET status = $2, sent_at = NOW() WHERE id = $1`
-	} else {
-		query = `UPDATE scheduling_messages SET status = $2, error_message = $3 WHERE id = $1`
+		_, err := s.db.ExecContext(ctx,
+			`UPDATE scheduling_messages SET status = $2, sent_at = NOW(), error_message = '' WHERE id = $1`, id, status)
+		return err
 	}
-	_, err := s.db.ExecContext(ctx, query, id, status, errorMsg)
+	_, err := s.db.ExecContext(ctx,
+		`UPDATE scheduling_messages SET status = $2, error_message = $3 WHERE id = $1`, id, status, errorMsg)
 	return err
 }
 
