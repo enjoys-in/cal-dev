@@ -38,10 +38,16 @@ func scanAddressBook(row interface{ Scan(...any) error }) (*models.AddressBook, 
 	return &b, nil
 }
 
-// newSyncToken is a fresh sync token in the same URI form the triggers renew.
-func newSyncToken() string {
+// newSyncToken is a fresh address-book sync token: the public URL's /sync/ prefix (which the
+// change-log trigger keeps) plus random hex.
+func (s *Store) newSyncToken() string {
+	return models.SyncTokenPrefix(s.publicURL) + newCTag()
+}
+
+// newCTag is a random hex ctag.
+func newCTag() string {
 	sum := sha256.Sum256([]byte(uuid.NewString()))
-	return "http://cal.example.com/sync/" + hex.EncodeToString(sum[:])
+	return hex.EncodeToString(sum[:])
 }
 
 // CreateAddressBook adds an address book. ID, CTag and the sync tokens are set when empty.
@@ -50,10 +56,10 @@ func (s *Store) CreateAddressBook(ctx context.Context, b *models.AddressBook) er
 		b.ID = uuid.NewString()
 	}
 	if b.SyncToken == "" {
-		b.SyncToken = newSyncToken()
+		b.SyncToken = s.newSyncToken()
 	}
 	if b.CTag == "" {
-		b.CTag = strings.TrimPrefix(newSyncToken(), "http://cal.example.com/sync/")
+		b.CTag = newCTag()
 	}
 	b.InitialSyncToken = b.SyncToken
 	return s.db.QueryRowContext(ctx, `
@@ -126,8 +132,7 @@ func (s *Store) EnsureDefaultAddressBook(ctx context.Context, tenantID, userID i
 		return nil, err
 	}
 	b = &models.AddressBook{ID: uuid.NewString(), TenantID: tenantID, UserID: userID, Name: DefaultAddressBookName,
-		IsDefault: true, SyncToken: newSyncToken()}
-	b.CTag = strings.TrimPrefix(newSyncToken(), "http://cal.example.com/sync/")
+		IsDefault: true, SyncToken: s.newSyncToken(), CTag: newCTag()}
 	b.InitialSyncToken = b.SyncToken
 	if err := tx.QueryRowContext(ctx, `
 		INSERT INTO address_books (id, tenant_id, user_id, name, description, sort_order, ctag, sync_token,
@@ -433,6 +438,16 @@ func (s *Store) QueryContacts(ctx context.Context, q ContactQuery) ([]*models.Co
 // beginning. sql.ErrNoRows for a token the book never had (RFC 6578 valid-sync-token).
 func (s *Store) GetContactSyncChanges(ctx context.Context, tenantID int, bookID, syncToken string) ([]*models.ContactChange, error) {
 	if _, err := uuid.Parse(bookID); err != nil {
+		return nil, sql.ErrNoRows
+	}
+	// The change rows of a deleted address book are kept (for JMAP), so its tokens must be refused
+	// here rather than found in the log.
+	var exists bool
+	if err := s.db.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM address_books WHERE tenant_id = $1 AND id = $2)`,
+		tenantID, bookID).Scan(&exists); err != nil {
+		return nil, err
+	}
+	if !exists {
 		return nil, sql.ErrNoRows
 	}
 	var since sql.NullInt64

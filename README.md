@@ -2,7 +2,8 @@
 
 Production-grade calendar server written in Go with [Fiber](https://gofiber.io), PostgreSQL, and Valkey.
 
-Supports Apple Calendar, Thunderbird, Google Calendar interop, and modern JMAP clients.
+Supports Apple Calendar, Thunderbird, Google Calendar interop, and modern JMAP clients — and address books over
+CardDAV and JMAP Contacts (Apple Contacts, Thunderbird, DAVx5).
 
 ## Architecture
 
@@ -70,6 +71,7 @@ Comprehensive guides for development, architecture, and client/service integrati
 
 - **CalDAV** — Full RFC 4791/4918 (PROPFIND, PROPPATCH, REPORT, MKCALENDAR, PUT, DELETE, MOVE, COPY, LOCK/UNLOCK)
 - **JMAP** — RFC 8620 session + API (CalendarEvent/get, set, query, changes; Calendar/get, set)
+- **Contacts** — CardDAV (RFC 6352) and JMAP Contacts (RFC 9610, JSContact cards per RFC 9553/9555) over the same address books; vCard 3.0/4.0 parsed with [go-vcard](https://github.com/emersion/go-vcard), stored byte for byte, with sync tokens and push
 - **Recurrence & Series Engine** — Full RFC 5545 recurrence (`FREQ`, `INTERVAL`, `COUNT`, `UNTIL`, `BYDAY`, `EXDATE`, `RDATE`) with single-occurrence modifications and cancellations (`RECURRENCE-ID` overrides)
 - **Server-Side Background Reminders** — Built-in background daemon evaluating upcoming events in a strict 24-hour window $[NOW(), NOW() + 24\text{ hours}]$, scheduling countdown milestone alerts (15m, 10m, 5m, 0m) as `reminder` events on the SSE stream
 - **Dual Sweeper & Triggering** — 1-hour periodic safety sweep ticker + instant on-demand scheduling when events are created or updated
@@ -103,12 +105,14 @@ cal-dev/
 │   ├── auth/auth.go             # JWT (shared issuer) + app password auth + tenant resolution
 │   ├── availability/            # Team availability & free/busy calculations
 │   ├── caldav/handler.go        # All WebDAV/CalDAV method handlers
+│   ├── carddav/                 # CardDAV address books (RFC 6352)
 │   ├── config/config.go         # Environment-based configuration
 │   ├── driver/                  # Host system drivers (CALDEV_MODE): airsend, standalone
 │   ├── feeds/handler.go         # ICS feed endpoints for Outlook/Google/Apple
 │   ├── ics/ics.go               # RFC 5545 ICS parser & generator
-│   ├── jmap/handler.go          # JMAP session + API handlers
-│   ├── mcpserver/               # MCP endpoint (/mcp): bearer auth + calendar tools over JMAP
+│   ├── jmap/                    # JMAP session + API handlers (calendars, contacts)
+│   ├── jscontact/               # vCard ⇄ JSContact (RFC 9553/9555)
+│   ├── mcpserver/               # MCP endpoint (/mcp): bearer auth + calendar and contact tools over JMAP
 │   ├── jobs/
 │   │   ├── queue.go             # Valkey-backed job queue (LPUSH/BRPOP)
 │   │   └── worker.go            # Worker pool with 1h maintenance sweep & retry
@@ -119,6 +123,7 @@ cal-dev/
 │   ├── scheduling/              # RFC 6638 fan-out, deliverLocal, & reminder scheduler
 │   ├── store/store.go           # PostgreSQL repository layer & reminder queries
 │   ├── sync/                    # Sync engine for external calendar feeds
+│   ├── vcard/                   # vCard parsing and checks (go-vcard)
 │   └── xmlutil/xmlutil.go       # WebDAV XML parsing & response generation
 ├── migrations/
 │   ├── 001_init.sql                 # Full CalDev schema
@@ -128,7 +133,15 @@ cal-dev/
 │   ├── 005_calendar_byo_smtp.sql    # Per-calendar BYO SMTP settings
 │   ├── 006_change_log_fixes.sql     # Change log: calendar delete/move, ordered ids
 │   ├── 007_onboarding_api_keys.sql  # Onboarding API keys (hashed, domain-scoped)
-│   └── 008_mail_accounts_email_lower.sql # Index for case-insensitive account lookups
+│   ├── 008_mail_accounts_email_lower.sql # Index for case-insensitive account lookups
+│   ├── 009_drop_table_prefix.sql    # caldev_ prefix dropped (own schema)
+│   ├── 010_caldev_mail_accounts.sql # CalDev's own accounts table
+│   ├── 011_sync_token_prefix.sql    # Sync tokens keep their calendar's prefix
+│   ├── 012_initial_sync_token.sql   # Creation sync token stays valid
+│   ├── 013_calendar_mail_delivery.sql # Per-calendar invitation mail route
+│   ├── 014_mcp_keys.sql             # Standalone MCP API keys
+│   ├── 015_oauth.sql                # Standalone OAuth server
+│   └── 016_contacts.sql             # Address books, contacts, contact change log
 ├── schema/
 │   └── full_init.sql            # The whole schema in its final state, in one file, for new databases
 ├── test/e2e/                    # End-to-end test (go run ./test/e2e)
@@ -298,12 +311,28 @@ Supported methods: `OPTIONS`, `PROPFIND`, `PROPPATCH`, `REPORT`, `GET`, `PUT`, `
 
 Resources are addressed by UID: a `PUT` to `{uid}.ics` must carry that same `UID` in its body (otherwise `400`). `VJOURNAL` is not supported (`403 supported-calendar-component`).
 
+### CardDAV (RFC 6352)
+```
+/.well-known/carddav                             → Discovery redirect to /dav/ (public, RFC 6764)
+/dav/{tenant}/{user}/                            → Principal (addressbook-home-set)
+/dav/{tenant}/{user}/addressbooks/               → Address-book home (a default "Contacts" book is created on first use)
+/dav/{tenant}/{user}/addressbooks/{book}/        → Address book
+/dav/{tenant}/{user}/addressbooks/{book}/{name}.vcf → Contact (vCard)
+```
+
+Supported methods: `OPTIONS`, `PROPFIND`, `PROPPATCH`, `REPORT` (`addressbook-multiget`, `addressbook-query`, `sync-collection`), `GET`, `HEAD`, `PUT`, `DELETE`, `MKCOL` (extended MKCOL; the `{book}` segment must be a lowercase UUID).
+
+A `PUT` stores the vCard (3.0 or 4.0, one card, `UID` required, at most 1 MiB) exactly as sent; `If-Match` / `If-None-Match` are honoured. A `UID` already used by another contact in the book is `409` (`no-uid-conflict`); an invalid card is `403` (`valid-address-data`). Same app passwords as CalDAV.
+
 ### JMAP (RFC 8620)
 ```
 GET  /.well-known/jmap → Autodiscovery redirect to /jmap/session (public, RFC 8620 §2.2)
 GET  /jmap/session    → Session resource
-POST /jmap/api        → Method calls (CalendarEvent/*, Calendar/*)
+POST /jmap/api        → Method calls (CalendarEvent/*, Calendar/*, AddressBook/*, ContactCard/*)
 ```
+
+JMAP Contacts (RFC 9610, `urn:ietf:params:jmap:contacts`) serves the CardDAV address books as JSContact cards; see
+[docs/API_REFERENCE.md](docs/API_REFERENCE.md#10-jmap-api).
 
 ### App Passwords
 ```
@@ -399,9 +428,11 @@ Every credential must also map to an active CalDev account. Without a valid one 
 own URL in standalone).
 
 Tools: `get_current_user`, `list_calendars`, `list_events`, `get_event`, `create_event`, `update_event`,
-`delete_event`, `get_availability`. They run through the JMAP methods, so invitations, updates and cancellations are
-emailed to attendees exactly as from the app. To add a tool, write a `ToolFunc` and register it with `addTool` in
-`internal/mcpserver/calendar.go`: the input/output JSON schemas come from the Go structs.
+`delete_event`, `get_availability`, and for contacts `list_address_books`, `search_contacts`, `get_contact`,
+`create_contact`, `update_contact`, `delete_contact`. They run through the JMAP methods, so invitations, updates and
+cancellations are emailed to attendees exactly as from the app, and contact changes reach CardDAV clients on their next
+sync. To add a tool, write a `ToolFunc` and register it with `addTool` in `internal/mcpserver/calendar.go` or
+`contacts.go`: the input/output JSON schemas come from the Go structs.
 
 Connect Claude.ai / ChatGPT: add a custom connector with `https://calender.airsend.in/mcp`. Claude Code with an API key:
 ```
@@ -533,6 +564,11 @@ Then configure the CalDAV client:
 3. Username: your email
 4. Password: your app password
 
+### Contacts (CardDAV)
+- **Apple Contacts (macOS/iOS):** Settings → Accounts → Add Account → Other → CardDAV account; server `localhost:8443`, your email and app password (discovery uses `/.well-known/carddav`). Manual path: `/dav/{tenant}/{user}/addressbooks/`.
+- **Thunderbird:** Address Book → New Address Book → Add CardDAV Address Book; URL `http://localhost:8443/.well-known/carddav`, your email and app password.
+- **DAVx5 (Android):** Add account → Login with URL and user name; base URL `http://localhost:8443/`, your email and app password. It finds both calendars and address books.
+
 ### JMAP Clients
 ```
 Session URL: http://localhost:8443/jmap/session
@@ -589,7 +625,10 @@ app_passwords          CalDAV Basic-auth passwords
 calendars              calendars (owner = user_id)
 events                 one row per VEVENT/VTODO component, UNIQUE (calendar_id, uid, recurrence_id)
 sync_changes           change log behind CalDAV sync-collection and JMAP changes
-jmap_states            JMAP "Calendar" state tokens
+jmap_states            JMAP "Calendar" and "AddressBook" state tokens
+address_books          CardDAV / JMAP address books (owner = user_id)          (016)
+contacts               one row per vCard, UNIQUE (address_book_id, uid)        (016)
+contact_changes        change log behind CardDAV sync and ContactCard/changes  (016)
 availability_shares    owner → grantee: free/busy visibility            (002)
 calendar_shares        owner → grantee: read-only calendar              (002)
 scheduling_messages    invitation / reply / cancel mail queue

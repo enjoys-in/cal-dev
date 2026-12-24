@@ -25,7 +25,14 @@ type Store struct {
 	// dir is the host system's account list (driver.Driver.Directory); nil: CalDev's own
 	// accounts only. See SetDirectory.
 	dir driver.Directory
+	// publicURL is CALDEV_PUBLIC_URL: new address books' sync tokens start with "<publicURL>/sync/"
+	// (empty: the legacy placeholder prefix). See SetPublicURL.
+	publicURL string
 }
+
+// SetPublicURL sets the public base URL that new address books' sync tokens are prefixed with.
+// Call it once at startup, before serving.
+func (s *Store) SetPublicURL(u string) { s.publicURL = u }
 
 // SetDirectory sets the host system's account list that new accounts are copied from and
 // internal accounts are checked against (nil: none). Call it once at startup, before serving.

@@ -1,5 +1,5 @@
 // Package mcpserver serves the calendar over the Model Context Protocol (streamable HTTP, MCP
-// spec 2025-06-18 and later) so AI clients can read and manage a user's calendar.
+// spec 2025-06-18 and later) so AI clients can read and manage a user's calendar and contacts.
 //
 // CalDev is an OAuth 2.1 protected resource here, never an authorization server: every request
 // carries an Airsend JWT issued by airsend-api (Authorization: Bearer <jwt>), verified like the
@@ -79,9 +79,9 @@ func (b Brand) slug() string {
 	return strings.Join(parts, "-")
 }
 
-// Description is "<Title>: read and manage your calendar. Powered by <PoweredBy>".
+// Description is "<Title>: read and manage your calendar and contacts. Powered by <PoweredBy>".
 func (b Brand) Description() string {
-	d := b.Title() + ": read and manage your calendar."
+	d := b.Title() + ": read and manage your calendar and contacts."
 	if p := strings.TrimSpace(b.PoweredBy); p != "" {
 		d += " Powered by " + p
 	}
@@ -94,7 +94,9 @@ Times are RFC 3339 (2026-12-20T09:00:00+05:30). In create_event and update_event
 an offset (2026-12-20T09:00:00) is read in the event's time_zone, an IANA name such as
 Asia/Kolkata. Call get_current_user for the account's own email. Find event ids with list_events
 before calling get_event, update_event or delete_event. Creating, changing or deleting an event
-that has attendees emails them an invitation, update or cancellation: confirm with the user first.`
+that has attendees emails them an invitation, update or cancellation: confirm with the user first.
+Find people's email addresses with search_contacts; find contact ids there before calling
+get_contact, update_contact or delete_contact.`
 
 // NewServer returns the MCP server with every CalDev tool registered.
 func NewServer(j JMAP, version string, brand Brand) *mcp.Server {
@@ -109,6 +111,7 @@ func NewServer(j JMAP, version string, brand Brand) *mcp.Server {
 		Version:     version,
 	}, &mcp.ServerOptions{Instructions: fmt.Sprintf(instructions, brand.Title())})
 	registerCalendarTools(s, j)
+	registerContactTools(s, j)
 	return s
 }
 

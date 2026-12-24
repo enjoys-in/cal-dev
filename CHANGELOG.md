@@ -3,6 +3,27 @@
 All notable changes to CalDev. The version lives in one place, `internal/version/version.go`:
 bump it and add an entry here in the same commit.
 
+## 1.4.0 — 2026-12-24
+
+### Added
+- **Contacts** (migration `016`), stored as vCards in CalDev's own tables in every mode. Every
+  account gets a "Contacts" address book.
+  - **CardDAV** (RFC 6352) under `/dav/{tenant}/{user}/addressbooks/`, found through
+    `/.well-known/carddav` and the principal's `addressbook-home-set`: Apple Contacts (macOS, iOS),
+    Thunderbird, DAVx5 and other clients sync contacts with email + app password.
+  - **JMAP Contacts** (RFC 9610): `AddressBook/*` and `ContactCard/*` with JSContact cards
+    (RFC 9553), converted to and from the stored vCard; push updates on `/jmap/eventsource`.
+  - **MCP tools** `list_address_books`, `search_contacts`, `get_contact`, `create_contact`,
+    `update_contact` and `delete_contact`, run through JMAP Contacts like the calendar tools.
+  - vCard 3.0 and 4.0 read with `github.com/emersion/go-vcard`. A card sent over CardDAV is stored
+    byte for byte; a JMAP change rewrites only the vCard properties it touches.
+  - Contacts deleted along with their address book are still reported destroyed by
+    `ContactCard/changes`.
+
+### Changed
+- The MCP server describes itself as "<Brand> Calendar: read and manage your calendar and contacts."
+- The CalDAV `OPTIONS` `DAV` header adds `addressbook, extended-mkcol`, and `Allow` adds `MKCOL`.
+
 ## 1.3.0 — 2026-12-24
 
 ### Added

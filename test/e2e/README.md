@@ -1,7 +1,7 @@
 # End-to-end test: mail delivery (standalone)
 
 Builds the server from this checkout, starts it with no mail relay configured, and drives it over
-HTTP: admin API, CalDAV, JMAP, `/api/calendars/:id/mail-delivery` and MCP. Two fake SMTP servers
+HTTP: admin API, CalDAV, CardDAV, JMAP, `/api/calendars/:id/mail-delivery` and MCP. Two fake SMTP servers
 stand in for the server-wide SMTP server (`SMTP_HOST`) and a calendar's own SMTP server.
 
 What it checks:
@@ -25,6 +25,13 @@ What it checks:
   `/mcp` accepts, the refresh token rotates, and a disconnected app can no longer refresh
 - `cmd/token` signs a JWT that onboards a new account and works on JMAP; it refuses to run without
   `AUTH_JWT_SECRET`
+- contacts: `/.well-known/carddav` and the principal lead to the address-book home and its default
+  book; a CardDAV `PUT` (app password) is returned byte for byte, `If-None-Match` and a duplicate
+  UID are refused, `sync-collection` and `addressbook-query` find the card; JMAP
+  `ContactCard/query`/`get` see it as JSContact, and a JMAP patch reaches CardDAV with unknown vCard
+  properties kept; the MCP `search_contacts` and `create_contact` tools work on the same book; a
+  CardDAV `DELETE` shows up as `404` in `sync-collection` and as destroyed in
+  `ContactCard/changes`; another user is refused
 - migration 013 is applied, and the database refuses unknown modes
 
 ## Run

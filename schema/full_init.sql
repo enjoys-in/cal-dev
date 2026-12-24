@@ -485,7 +485,9 @@ CREATE INDEX IF NOT EXISTS idx_caldev_contacts_emails ON contacts USING GIN (ema
 CREATE TABLE IF NOT EXISTS contact_changes (
     id              BIGSERIAL PRIMARY KEY,
     tenant_id       INTEGER NOT NULL, -- references mail_accounts(id)
-    address_book_id UUID NOT NULL REFERENCES address_books(id) ON DELETE CASCADE,
+    -- no foreign key: the rows of a deleted address book's contacts must outlive it, so JMAP
+    -- ContactCard/changes still reports those contacts destroyed
+    address_book_id UUID NOT NULL,
     contact_id      UUID,
     contact_uid     VARCHAR(512) NOT NULL,
     resource_name   VARCHAR(512) NOT NULL,
@@ -638,7 +640,7 @@ END;
 $$ LANGUAGE plpgsql SET search_path = caldev, public;
 
 -- Contacts (016): every contact write logs a change and gives its address book a new ctag and
--- sync token, like events do for calendars. The per-tenant advisory lock (key 6002) orders a
+-- sync token, like events do for calendars. The per-tenant advisory lock (key 6005) orders a
 -- tenant's change ids by commit, so the JMAP ContactCard state can be MAX(id).
 CREATE OR REPLACE FUNCTION caldev_log_contact_change(
     p_tenant INTEGER, p_book UUID, p_uid TEXT, p_resource TEXT, p_contact UUID, p_change TEXT)
@@ -654,7 +656,9 @@ BEGIN
     RETURNING sync_token INTO tok;
 
     IF NOT FOUND THEN
-        RETURN; -- the address book itself is being deleted (cascade)
+        -- The address book itself is being deleted (cascade): nothing is left to sync over
+        -- CardDAV, but JMAP ContactCard/changes (per tenant) must still see the contact go.
+        tok := '';
     END IF;
 
     INSERT INTO contact_changes (tenant_id, address_book_id, contact_id, contact_uid, resource_name, change_type, sync_token)
@@ -665,7 +669,7 @@ $$ LANGUAGE plpgsql SET search_path = caldev, public;
 CREATE OR REPLACE FUNCTION caldev_contacts_change()
 RETURNS TRIGGER AS $$
 BEGIN
-    PERFORM pg_advisory_xact_lock(6002, COALESCE(NEW.tenant_id, OLD.tenant_id));
+    PERFORM pg_advisory_xact_lock(6005, COALESCE(NEW.tenant_id, OLD.tenant_id));
 
     IF TG_OP = 'INSERT' THEN
         PERFORM caldev_log_contact_change(NEW.tenant_id, NEW.address_book_id, NEW.uid, NEW.resource_name, NEW.id, 'created');

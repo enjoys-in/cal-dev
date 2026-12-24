@@ -138,11 +138,24 @@ func TestContactsStore(t *testing.T) {
 	if books, _ := s.GetAddressBooksByUser(ctx, 51, 51); len(books) != 2 || books[0].ID != work.ID || books[1].IsDefault {
 		t.Fatalf("default moved: %+v", books)
 	}
+	beforeDelete, _ := s.GetContactState(ctx, 51)
+	workToken := mustBook(t, s, work.ID).SyncToken
 	if ok, _ := s.DeleteAddressBook(ctx, 51, work.ID); !ok {
 		t.Fatal("delete book")
 	}
 	if c, _ := s.GetContactByID(ctx, 51, jane.ID); c != nil {
 		t.Fatal("deleting a book deletes its contacts")
+	}
+	// ...and JMAP clients still learn that its contacts are gone.
+	ch, err = s.GetContactChangesSince(ctx, 51, beforeDelete, 0)
+	if err != nil || len(ch.Destroyed) != 1 || ch.Destroyed[0] != jane.ID || ch.NewState == beforeDelete {
+		t.Fatalf("changes after deleting the book: %+v %v", ch, err)
+	}
+	if _, err := s.GetContactSyncChanges(ctx, 51, work.ID, workToken); !errors.Is(err, sql.ErrNoRows) {
+		t.Fatalf("sync of a deleted book: %v", err)
+	}
+	if _, err := s.GetContactSyncChanges(ctx, 51, work.ID, ""); !errors.Is(err, sql.ErrNoRows) {
+		t.Fatalf("initial sync of a deleted book: %v", err)
 	}
 }
 
