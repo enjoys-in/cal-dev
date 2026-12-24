@@ -19,6 +19,7 @@ import (
 	"github.com/enjoys-in/cal-dev/internal/caldav"
 	"github.com/enjoys-in/cal-dev/internal/config"
 	"github.com/enjoys-in/cal-dev/internal/feeds"
+	"github.com/enjoys-in/cal-dev/internal/ics"
 	"github.com/enjoys-in/cal-dev/internal/jmap"
 	"github.com/enjoys-in/cal-dev/internal/jobs"
 	"github.com/enjoys-in/cal-dev/internal/mcpserver"
@@ -114,6 +115,10 @@ func main() {
 		log.Fatalf("Failed to connect to Valkey: %v", err)
 	}
 	defer jobQueue.Close()
+
+	// Product name in .ics files and email footers (BRAND_NAME, BRAND_POWERED_BY)
+	ics.SetProductName(cfg.Brand.Name)
+	smtp.SetBrand(cfg.Brand.Name, cfg.Brand.PoweredBy)
 
 	// Initialize services
 	authSvc := auth.NewService(db, &cfg.Auth)
@@ -382,17 +387,18 @@ func main() {
 	if cfg.MCP.Enabled {
 		verifierCfg := mcpserver.VerifierConfig{
 			Auth:           authSvc,
-			AccessTokenKey: mcpserver.AccessTokenKey(cfg.Auth.JWTSecret),
+			AccessTokenKey: mcpserver.AccessTokenKeyWithLabel(cfg.Auth.JWTSecret, cfg.MCP.AccessTokenKeyLabel),
 			Issuers:        cfg.MCP.AuthorizationServers,
 			Resource:       baseURL + mcpserver.Path,
 			Scope:          "calendar",
+			APIKeyPrefix:   cfg.MCP.APIKeyPrefix,
 		}
 		// Personal MCP API keys (as_mcp_...) are checked with airsend-api over the signed internal channel.
 		introspectURL := cfg.MCP.IntrospectURL
 		if introspectURL == "" {
 			introspectURL = airsend.IntrospectURL(cfg.Airsend.InternalURL)
 		}
-		if airsendClient != nil && introspectURL != "" {
+		if airsendClient != nil && introspectURL != "" && cfg.MCP.APIKeyPrefix != "" {
 			resource := verifierCfg.Resource
 			verifierCfg.CheckKey = func(ctx context.Context, key string) (mcpserver.KeyInfo, error) {
 				k, err := airsendClient.IntrospectMCPKey(ctx, introspectURL, key, resource)
@@ -406,14 +412,16 @@ func main() {
 				return info, nil
 			}
 		}
+		mcpBrand := mcpserver.Brand{Name: cfg.Brand.Name, PoweredBy: cfg.Brand.PoweredBy, URL: cfg.Brand.URL}
 		app.All(mcpserver.Path, adaptor.HTTPHandler(mcpserver.Handler(mcpserver.Options{
 			PublicURL: baseURL,
 			Verify:    mcpserver.Verifier(verifierCfg),
 			JMAP:      jmapHandler,
 			Version:   version.Version,
+			Brand:     mcpBrand,
 		})))
 		// RFC 9728 protected-resource metadata; the root path is for clients that probe it first.
-		resourceMeta := mcpserver.ResourceMetadata(baseURL, cfg.MCP.AuthorizationServers)
+		resourceMeta := mcpserver.ResourceMetadata(baseURL, cfg.MCP.AuthorizationServers, mcpBrand)
 		serveResourceMeta := func(c *fiber.Ctx) error {
 			c.Set("Cache-Control", "public, max-age=3600")
 			return c.JSON(resourceMeta)

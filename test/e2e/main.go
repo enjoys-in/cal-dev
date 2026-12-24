@@ -29,12 +29,18 @@ import (
 	"context"
 	"crypto/rand"
 	"database/sql"
+	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"io"
+	"mime"
+	"mime/multipart"
+	"mime/quotedprintable"
 	"net"
 	"net/http"
+	netmail "net/mail"
+	"net/textproto"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -600,6 +606,9 @@ func main() {
 		check("Reply-To: Alice", header(m.data, "Reply-To") == "alice@e2e.test", header(m.data, "Reply-To"))
 		check("carries the iTIP REQUEST", strings.Contains(m.data, "METHOD:REQUEST") || strings.Contains(m.data, "method=REQUEST"), "")
 		check("no AUTH sent to a server SMTP without credentials", len(sinkServer.auth) == 0, sinkServer.auth)
+		text := decodeMIME(m.data)
+		check("footer: Sent with Airsend Calendar · Powered by Enjoys (defaults)", strings.Contains(text, "Sent with Airsend Calendar · Powered by Enjoys"), "")
+		check(".ics PRODID is -//Airsend//Calendar//EN (default)", strings.Contains(text, "PRODID:-//Airsend//Calendar//EN"), "")
 	}
 	s, e := messageStatus(uid, "guest1@outside.test", 10*time.Second)
 	check("scheduling message marked sent", s == "sent", s, " ", e)
@@ -742,6 +751,23 @@ func main() {
 	code, _ = client{}.do("POST", "/mcp", map[string]any{"jsonrpc": "2.0", "id": 1, "method": "initialize"}, map[string]string{"Accept": "application/json, text/event-stream"})
 	check("MCP refuses a request without credentials", code == 401, code)
 
+	// ---- 10b. signing in without a token issuer: cmd/token + onboarding ----
+	fmt.Println("== 10b. cmd/token + onboarding")
+	tokCmd := exec.Command("go", "run", "./cmd/token", "-email", "Carol@e2e.test")
+	tokCmd.Dir = repo
+	tokCmd.Env = append(os.Environ(), "AUTH_JWT_SECRET="+jwtSecret, "AUTH_JWT_ISSUER=caldev-e2e")
+	tokOut, err := tokCmd.Output()
+	check("cmd/token prints a token", err == nil && strings.Count(strings.TrimSpace(string(tokOut)), ".") == 2, err)
+	carol := client{token: strings.TrimSpace(string(tokOut))}
+	code, b = carol.do("POST", "/api/users/onboard", map[string]string{"name": "Carol"}, nil)
+	check("onboarding with that token creates carol", code == 200 && strings.Contains(string(b), "carol@e2e.test"), code, " ", trim(string(b)))
+	code, b = carol.do("GET", "/jmap/session", nil, nil)
+	check("carol's token works on JMAP", code == 200, code, " ", trim(string(b)))
+	noSecret := exec.Command("go", "run", "./cmd/token", "-email", "carol@e2e.test")
+	noSecret.Dir = repo
+	noSecret.Env = append(os.Environ(), "AUTH_JWT_SECRET=")
+	check("cmd/token refuses to run without AUTH_JWT_SECRET", noSecret.Run() != nil)
+
 	// ---- 11. a server with no way to send ----
 	fmt.Println("== 11. restart without server SMTP: nothing configured")
 	stopServer()
@@ -789,6 +815,41 @@ func main() {
 	if workIsTemp {
 		_ = os.RemoveAll(work)
 	}
+}
+
+// decodeMIME returns the decoded text of every part of a MIME message (quoted-printable and base64
+// undone), so checks do not depend on line folding.
+func decodeMIME(raw string) string {
+	msg, err := netmail.ReadMessage(strings.NewReader(raw))
+	if err != nil {
+		return raw
+	}
+	var out strings.Builder
+	var walk func(h textproto.MIMEHeader, body io.Reader)
+	walk = func(h textproto.MIMEHeader, body io.Reader) {
+		mt, params, _ := mime.ParseMediaType(h.Get("Content-Type"))
+		if strings.HasPrefix(mt, "multipart/") {
+			mr := multipart.NewReader(body, params["boundary"])
+			for {
+				p, err := mr.NextRawPart()
+				if err != nil {
+					return
+				}
+				walk(p.Header, p)
+			}
+		}
+		switch strings.ToLower(h.Get("Content-Transfer-Encoding")) {
+		case "quoted-printable":
+			body = quotedprintable.NewReader(body)
+		case "base64":
+			body = base64.NewDecoder(base64.StdEncoding, body)
+		}
+		b, _ := io.ReadAll(body)
+		out.Write(b)
+		out.WriteString("\n")
+	}
+	walk(textproto.MIMEHeader(msg.Header), msg.Body)
+	return out.String()
 }
 
 func trim(s string) string {

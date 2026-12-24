@@ -107,6 +107,9 @@ CREATE TABLE IF NOT EXISTS calendars (
     supported_components TEXT[] NOT NULL DEFAULT ARRAY['VEVENT','VTODO','VJOURNAL'],
     max_resource_size   INT NOT NULL DEFAULT 10485760, -- 10MB
     properties      JSONB NOT NULL DEFAULT '{}',
+    -- how invitations are sent: auto | smtp (own server) | relay | system (SMTP_HOST)
+    mail_delivery   VARCHAR(16) NOT NULL DEFAULT 'auto'
+                    CONSTRAINT calendars_mail_delivery_check CHECK (mail_delivery IN ('auto', 'smtp', 'relay', 'system')),
     created_at      TIMESTAMPTZ NOT NULL DEFAULT NOW(),
     updated_at      TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );

@@ -49,6 +49,31 @@ type InvitationData struct {
 // EmailIconBaseURL hosts the PNG icons of the "Add to calendar" buttons (Gmail shows no SVG).
 const EmailIconBaseURL = "https://airsend.in/email-icons/"
 
+// The email footer: "Sent with <brandName> Calendar", plus " · Powered by <brandPoweredBy>" when
+// that is set. Defaults: Airsend, Enjoys. Set them once at startup with SetBrand.
+var (
+	brandName      = "Airsend"
+	brandPoweredBy = "Enjoys"
+)
+
+// SetBrand sets the footer's product name (BRAND_NAME; empty keeps the current one) and its
+// "Powered by" text (BRAND_POWERED_BY; empty leaves it out).
+func SetBrand(name, poweredBy string) {
+	if name = strings.TrimSpace(name); name != "" {
+		brandName = name
+	}
+	brandPoweredBy = strings.TrimSpace(poweredBy)
+}
+
+// footerText is the line at the bottom of every email.
+func footerText() string {
+	s := "Sent with " + brandName + " Calendar"
+	if brandPoweredBy != "" {
+		s += " · Powered by " + brandPoweredBy
+	}
+	return s
+}
+
 // BuildInvitationMIME builds an RFC 5322 MIME multipart/alternative message
 // containing a text part, an HTML part with 1-click RSVP buttons, and the RFC 5545 .ics payload.
 func BuildInvitationMIME(data *InvitationData) ([]byte, error) {
@@ -372,7 +397,7 @@ func generateHTMLBody(d *InvitationData) string {
 	}
 
 	sb.WriteString("</table>")
-	sb.WriteString("<table role=\"presentation\" width=\"100%\" cellpadding=\"0\" cellspacing=\"0\" border=\"0\" style=\"max-width:600px\"><tr><td align=\"center\" style=\"padding:16px 8px 0;font-size:12px;color:#94A3B8\">Sent with Airsend Calendar</td></tr></table>")
+	sb.WriteString("<table role=\"presentation\" width=\"100%\" cellpadding=\"0\" cellspacing=\"0\" border=\"0\" style=\"max-width:600px\"><tr><td align=\"center\" style=\"padding:16px 8px 0;font-size:12px;color:#94A3B8\">" + html.EscapeString(footerText()) + "</td></tr></table>")
 	sb.WriteString("</td></tr></table></body></html>")
 	return sb.String()
 }

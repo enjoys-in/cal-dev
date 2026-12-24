@@ -90,6 +90,7 @@ Comprehensive guides for development, architecture, and client/service integrati
 cal-dev/
 ├── cmd/
 │   ├── server/main.go           # Entry point, routing, graceful shutdown
+│   ├── token/main.go            # Signs a login JWT (setups without a token issuer, local testing)
 │   └── demo/demo.go             # Standalone demo (no external deps)
 ├── docs/
 │   ├── API_REFERENCE.md         # Complete endpoint specifications, models & payloads
@@ -126,18 +127,20 @@ cal-dev/
 │   ├── 007_onboarding_api_keys.sql  # Onboarding API keys (hashed, domain-scoped)
 │   └── 008_mail_accounts_email_lower.sql # Index for case-insensitive account lookups
 ├── schema/
-│   └── full_init.sql            # The whole schema (migrations 001-010) in one file, for new databases
+│   └── full_init.sql            # The whole schema in its final state, in one file, for new databases
+├── test/e2e/                    # End-to-end test (go run ./test/e2e)
 ├── build.sh                     # Automated build, stop-old, run-new deployment
 ├── run.sh                       # Quick run script
-├── docker-compose.yml           # PostgreSQL + Valkey + CalDev
+├── docker-compose.yml           # Valkey + CalDev (database elsewhere, settings from .env)
+├── docker-compose.example.yml   # PostgreSQL + Valkey + Mailpit + CalDev, for local use
 ├── Dockerfile                   # Multi-stage production build
 └── .env.example                 # Environment configuration template
 ```
 
 ## Prerequisites
 
-- Go 1.24+
-- PostgreSQL 16+
+- Go 1.25+
+- PostgreSQL 14+
 - Valkey 8+ (or Redis 7+ — wire-compatible)
 - Optional: the mail system's `public.mail_accounts` (+ `public.account_settings`) — internal accounts are copied from it
 
@@ -155,7 +158,7 @@ cp .env.example .env
 ./build.sh
 ```
 
-### 2. Docker Compose (Full Stack with local Valkey)
+### 2. Docker Compose (CalDev + local Valkey, database elsewhere)
 
 ```bash
 # Put the shared JWT secret in .env (compose refuses to start without it; never hard-code it in
@@ -163,12 +166,41 @@ cp .env.example .env
 echo 'AUTH_JWT_SECRET=your-shared-secret' >> .env
 
 # Start everything
-docker-compose up --build -d
+docker compose up --build -d
 ```
 
 Valkey is published on `127.0.0.1:6382` only: it has no password, and Docker's published ports bypass host firewalls such as ufw.
 
-### 3. Manual Setup
+### 3. Run everything with Docker Compose (PostgreSQL, Valkey, Mailpit, CalDev)
+
+[`docker-compose.example.yml`](docker-compose.example.yml) starts a complete local setup. Every
+email CalDev sends lands in [Mailpit](https://mailpit.axllent.org) instead of a real inbox.
+
+```bash
+export AUTH_JWT_SECRET=$(openssl rand -hex 32)
+docker compose -f docker-compose.example.yml up -d --build
+```
+
+CalDev listens on `http://localhost:8443`; sent emails show up at `http://localhost:8025`.
+
+Without a mail system issuing tokens, sign one with `caldev-token` (built into the image from
+[`cmd/token`](cmd/token/main.go)), then create the account and an app password for CalDAV clients:
+
+```bash
+TOKEN=$(docker compose -f docker-compose.example.yml exec caldev /app/caldev-token -email alice@example.com)
+H=(-H "Authorization: Bearer $TOKEN" -H "X-App-Name: curl" -H "X-App-Version: 1" -H "Content-Type: application/json")
+
+# create the account and its default calendar
+curl -s "${H[@]}" -d '{"name": "Alice"}' http://localhost:8443/api/users/onboard
+
+# an app password for Apple Calendar, Thunderbird, DAVx5, ... (shown once)
+curl -s "${H[@]}" -d '{"label": "Laptop"}' http://localhost:8443/api/app-passwords/
+```
+
+Outside Docker: `go run ./cmd/token -email alice@example.com`, with `AUTH_JWT_SECRET` and
+`AUTH_JWT_ISSUER` in the environment. Anyone holding the secret can sign in as any account.
+
+### 4. Manual Setup
 
 ```bash
 # Clone and build
@@ -192,7 +224,7 @@ psql -U caldev -d caldev -v ON_ERROR_STOP=1 -f schema/full_init.sql
 
 `schema/full_init.sql` is the **raw final-state** schema in the `caldev` schema: every table created once with its final columns, types and indexes (no ALTER steps), plus functions and triggers. It contains no migration history table and no list of applied migrations — when the server starts on a database built from it, it recognises that (the history is empty but the tables exist), records the original migrations 001–008 as applied by itself, and runs only the later ones. It is safe to run again. When a migration changes the schema, change the table in this file to its new final shape (don't append the change).
 
-### 3. Demo Mode (no external dependencies)
+### 5. Demo Mode (no external dependencies)
 
 ```bash
 go run cmd/demo/demo.go
@@ -209,17 +241,18 @@ All configuration via environment variables. See `.env.example` for the full lis
 | `SERVER_PORT` | `8443` | HTTP listen port |
 | `DB_HOST` | `localhost` | PostgreSQL host |
 | `DB_SCHEMA` | `caldev` | CalDev's own schema, first on `search_path` (then `public`). On start, CalDev objects an older version left in `public` are moved into it (`ALTER … SET SCHEMA`: data kept, nothing dropped) |
-| `CALDEV_PUBLIC_URL` | `http://localhost:PORT` | **Set in production.** Public base URL used for RSVP links in emails and the JMAP session URLs. While unset (or localhost) the server treats itself as dev and allows CORS from any localhost port |
+| `CALDEV_PUBLIC_URL` | `https://calender.airsend.in` | Public base URL used for RSVP links in emails, feeds and the JMAP session URLs. **Set it for any other deployment.** A localhost URL makes the server a dev server, which allows CORS from any localhost port |
 | `CALDEV_SMTP_ENCRYPTION_KEY` | — | Key for encrypting BYO SMTP passwords. When unset, a key derived from `AUTH_JWT_SECRET` is used (rotating that secret then makes saved SMTP passwords unreadable). Passwords saved before the key was set still decrypt |
 | `SMTP_HOST` | — | Server-wide SMTP server: the last step of a calendar's `auto` mail delivery, or the only one for `system`. Off while empty. Emails go out From `"<sender> via SMTP_FROM_NAME" <SMTP_FROM_EMAIL>` with Reply-To the sender |
 | `SMTP_PORT` / `SMTP_ENCRYPTION` | `587` / by port | Encryption: empty (465 ssl, 587 starttls), `none`, `ssl` or `starttls` |
 | `SMTP_USERNAME` / `SMTP_PASSWORD` | — | Sign-in for the server-wide SMTP server (none when empty) |
 | `SMTP_FROM_EMAIL` / `SMTP_FROM_NAME` | — / `Calendar` | Sender address (required with `SMTP_HOST`; its domain must allow this server to send) and the name after "via" |
 | `MAIL_RELAY_LABEL` | `Mail relay` | Name users see for the mail relay option of a calendar's mail delivery |
-| `CORS_ALLOWED_ORIGINS` | — | Extra allowed browser origins, comma-separated |
+| `CORS_ALLOWED_ORIGINS` | — | Extra allowed browser origins, comma-separated, exact match |
+| `CORS_DEFAULT_ORIGINS` | `https://airsend.in,https://calender.airsend.in` | Origins allowed besides `CORS_ALLOWED_ORIGINS` and the local dev ports. Set it to an empty value for a deployment that is not airsend.in |
 | `TRUSTED_PROXIES` | loopback + private ranges | IPs/CIDRs of reverse proxies whose client-IP header is trusted (rate limiting, logs) |
 | `PROXY_HEADER` | `X-Forwarded-For` | Header the reverse proxy puts the client IP in |
-| `REDIS_HOST` | `localhost` | Valkey/Redis host |
+| `REDIS_URL` | `redis://localhost:6379/0` | Valkey/Redis server (`redis://:password@host:6379/0`) |
 | `AUTH_JWT_SECRET` | — | **Required.** Same secret as your mail/auth services. The server refuses to start if it is empty or a known placeholder (`change-me-in-production`, `test`, …) unless `ALLOW_INSECURE_DEFAULTS=true` |
 | `AUTH_JWT_ISSUER` | — | JWT issuer to enforce (shared with other services). Strongly recommended |
 | `AUTH_REQUIRE_EXP` | `true` | Reject tokens without an `exp` claim. Set `false` only if your auth system issues non-expiring tokens |
@@ -229,6 +262,11 @@ All configuration via environment variables. See `.env.example` for the full lis
 | `MCP_ENABLED` | `true` | Serve the MCP endpoint `/mcp` and its OAuth protected-resource metadata |
 | `MCP_AUTHORIZATION_SERVERS` | — | Comma-separated OAuth authorization server issuer URLs advertised to MCP clients and accepted as the `iss` of access tokens, e.g. `https://api.airsend.in` |
 | `AIRSEND_MCP_INTROSPECT_URL` | derived from `AIRSEND_INTERNAL_URL` | airsend-api route that checks `as_mcp_` API keys |
+| `MCP_ACCESS_TOKEN_KEY_LABEL` | `airsend:mcp:access-token:v1` | Label of the OAuth access-token key, `HMAC-SHA256(AUTH_JWT_SECRET, label)`. Must match the authorization server |
+| `MCP_API_KEY_PREFIX` | `as_mcp_` | Prefix of personal MCP API keys. Set it to an empty value to refuse API keys |
+| `BRAND_NAME` | `Airsend` | Product name: email footer "Sent with <name> Calendar", `.ics` `PRODID` `-//<name>//Calendar//EN`, MCP server "<name> Calendar" |
+| `BRAND_POWERED_BY` | `Enjoys` | "Powered by <value>" in the email footer and the MCP server description. Empty value: left out |
+| `BRAND_URL` | `https://airsend.in` | Website shown to MCP clients. Empty value: none |
 | `AUTH_BASIC_ENABLED` | `true` | Enable Basic Auth (email + app password); `false` makes `/dav` and `/feeds` refuse Basic credentials |
 | `WORKER_CONCURRENCY` | `4` | Background job worker threads (values below 1 become 1) |
 | `WORKER_RETRY_MAX` | `3` | Max retry attempts for failed jobs |
@@ -309,8 +347,8 @@ OAuth authorization server; CalDev only checks credentials. `Authorization: Bear
 
 | Credential | Who uses it | Checked |
 |---|---|---|
-| OAuth access token (JWT, `typ: at+jwt`) | Claude, ChatGPT and other apps with a connector screen: they register, the user signs in and clicks Allow on `airsend.in/v2/oauth/authorize`, and the app renews the 1-hour token with its refresh token | Locally: signature with a key derived from `AUTH_JWT_SECRET` (never the login secret itself), `iss` in `MCP_AUTHORIZATION_SERVERS`, `aud` = `<CALDEV_PUBLIC_URL>/mcp`, scope `calendar` |
-| Personal API key (`as_mcp_...`) | Claude Code, Cursor, scripts: created in Airsend Settings → AI connectors | With airsend-api (`/api/v1/internal/mcp/introspect`, signed with `AIRSEND_INTERNAL_TOKEN`/`_SECRET`), cached 60 s |
+| OAuth access token (JWT, `typ: at+jwt`) | Claude, ChatGPT and other apps with a connector screen: they register, the user signs in and clicks Allow on `airsend.in/v2/oauth/authorize`, and the app renews the 1-hour token with its refresh token | Locally: signature with a key derived from `AUTH_JWT_SECRET` and `MCP_ACCESS_TOKEN_KEY_LABEL` (never the login secret itself), `iss` in `MCP_AUTHORIZATION_SERVERS`, `aud` = `<CALDEV_PUBLIC_URL>/mcp`, scope `calendar` |
+| Personal API key (`as_mcp_...`; prefix `MCP_API_KEY_PREFIX`) | Claude Code, Cursor, scripts: created in Airsend Settings → AI connectors | With airsend-api (`/api/v1/internal/mcp/introspect`, signed with `AIRSEND_INTERNAL_TOKEN`/`_SECRET`), cached 60 s |
 | Airsend login JWT | Development, direct use | As in JMAP |
 
 Every credential must also map to an active CalDev account. Without a valid one the answer is `401` with

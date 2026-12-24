@@ -15,8 +15,19 @@ import (
 	"github.com/google/uuid"
 )
 
-// ProdID identifies Airsend Calendar as the producer of every .ics it generates (RFC 5545 PRODID).
-const ProdID = "-//Airsend//Calendar//EN"
+// ProdID identifies the producer of every .ics CalDev generates (RFC 5545 PRODID):
+// "-//<BRAND_NAME>//Calendar//EN", by default "-//Airsend//Calendar//EN". Set it once at startup
+// with SetProductName.
+var ProdID = "-//Airsend//Calendar//EN"
+
+// SetProductName sets ProdID from the brand name (BRAND_NAME); empty keeps Airsend.
+func SetProductName(name string) {
+	name = strings.TrimSpace(strings.NewReplacer("\r", "", "\n", "", "//", "/").Replace(name))
+	if name == "" {
+		name = "Airsend"
+	}
+	ProdID = "-//" + name + "//Calendar//EN"
+}
 
 // Common ICS date-time formats.
 const (

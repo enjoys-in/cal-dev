@@ -170,7 +170,7 @@ Each email carries the `.ics` (`METHOD:REQUEST`, `CANCEL` or `REPLY`) and, for i
 
 ## 5. Deployment with `build.sh`
 
-Deployments are automated through [build.sh](file:///f:/private/ENJOYS/airsend/cal-dev/build.sh):
+Deployments are automated through [build.sh](../build.sh):
 
 ```bash
 # Execute deployment

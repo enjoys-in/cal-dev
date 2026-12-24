@@ -13,7 +13,9 @@ RUN go mod download
 COPY . .
 
 RUN CGO_ENABLED=0 GOOS=linux GOARCH=amd64 \
-    go build -ldflags="-w -s" -o /caldev ./cmd/server
+    go build -ldflags="-w -s" -o /caldev ./cmd/server \
+ && CGO_ENABLED=0 GOOS=linux GOARCH=amd64 \
+    go build -ldflags="-w -s" -o /caldev-token ./cmd/token
 
 # ------------------------------------------
 # Runtime stage
@@ -25,6 +27,7 @@ RUN apk add --no-cache ca-certificates tzdata
 WORKDIR /app
 
 COPY --from=builder /caldev /app/caldev
+COPY --from=builder /caldev-token /app/caldev-token
 COPY --from=builder /app/migrations /app/migrations
 
 EXPOSE 8443

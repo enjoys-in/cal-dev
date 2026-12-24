@@ -29,6 +29,7 @@ func testVerifierConfig(check KeyChecker) VerifierConfig {
 		Resource:       testResource,
 		Scope:          "calendar",
 		CheckKey:       check,
+		APIKeyPrefix:   DefaultAPIKeyPrefix,
 		resolveUser: func(_ context.Context, c *auth.Claims) (*auth.ResolvedAuth, error) {
 			if c.Email == "gone@airsend.in" {
 				return nil, auth.ErrAccountInactive
@@ -148,5 +149,40 @@ func TestVerifierStillAcceptsAirsendLoginJWT(t *testing.T) {
 	forged, _ := login.SignedString([]byte(testLoginSecret))
 	if _, err := verify(testVerifierConfig(nil), forged); !errors.Is(err, mcpauth.ErrInvalidToken) {
 		t.Errorf("login-signed at+jwt: err = %v", err)
+	}
+}
+
+func TestVerifierAPIKeyPrefix(t *testing.T) {
+	check := func(context.Context, string) (KeyInfo, error) {
+		return KeyInfo{Active: true, Email: "me@airsend.in", Scope: "calendar"}, nil
+	}
+	cfg := testVerifierConfig(check)
+	cfg.APIKeyPrefix = "acme_"
+	if _, err := verify(cfg, "acme_good"); err != nil {
+		t.Fatalf("custom prefix: %v", err)
+	}
+	if _, err := verify(cfg, "as_mcp_good"); !errors.Is(err, mcpauth.ErrInvalidToken) {
+		t.Fatalf("old prefix with a custom one set: err = %v", err)
+	}
+	cfg.APIKeyPrefix = ""
+	if _, err := verify(cfg, "as_mcp_good"); !errors.Is(err, mcpauth.ErrInvalidToken) {
+		t.Fatalf("no prefix: keys must be refused, err = %v", err)
+	}
+}
+
+func TestAccessTokenKeyLabel(t *testing.T) {
+	if string(AccessTokenKey(testLoginSecret)) != string(AccessTokenKeyWithLabel(testLoginSecret, DefaultAccessTokenKeyLabel)) {
+		t.Fatal("AccessTokenKey must use the default label")
+	}
+	if AccessTokenKeyWithLabel(testLoginSecret, "") != nil || AccessTokenKeyWithLabel("", "x") != nil {
+		t.Fatal("an empty secret or label gives no key")
+	}
+	cfg := testVerifierConfig(nil)
+	cfg.AccessTokenKey = AccessTokenKeyWithLabel(testLoginSecret, "acme:mcp:v1")
+	if _, err := verify(cfg, accessToken(t, nil, AccessTokenKeyWithLabel(testLoginSecret, "acme:mcp:v1"))); err != nil {
+		t.Fatalf("custom label: %v", err)
+	}
+	if _, err := verify(cfg, accessToken(t, nil, AccessTokenKey(testLoginSecret))); !errors.Is(err, mcpauth.ErrInvalidToken) {
+		t.Fatalf("token signed under the default label must fail with a custom one: err = %v", err)
 	}
 }
