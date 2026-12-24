@@ -1,7 +1,7 @@
-// Package realtime pushes live calendar changes and team busy/free status to
+// Package realtime pushes live calendar and contact changes and team busy/free status to
 // connected clients over Server-Sent Events.
 //
-// Changes are detected with PostgreSQL LISTEN/NOTIFY (triggers in migration 002), so
+// Changes are detected with PostgreSQL LISTEN/NOTIFY (triggers in migrations 002 and 016), so
 // every write path — CalDAV, JMAP, subscription sync, scheduling — is covered and the
 // feed works across multiple server instances without extra infrastructure.
 package realtime
@@ -192,7 +192,7 @@ func (h *Hub) Subscribe(ctx context.Context, user *models.User) (*Subscriber, fu
 // Snapshot returns the initial frames for a new stream: the account's own state and the
 // current status of everyone the user may watch.
 func (h *Hub) Snapshot(ctx context.Context, sub *Subscriber) []Message {
-	msgs := []Message{h.stateMessage(ctx, sub.User.ID, true, true)}
+	msgs := []Message{h.stateMessage(ctx, sub.User.ID, allKinds)}
 
 	h.mu.RLock()
 	watched := make([]store.ShareInfo, 0, len(sub.watch))
@@ -243,7 +243,7 @@ func (h *Hub) handlePayload(payload string) {
 		return
 	}
 	switch n.K {
-	case "event", "calendar":
+	case "event", "calendar", "contact", "address_book":
 		h.scheduleOwner(n.U, n.K)
 	case "avail_share", "cal_share":
 		h.sharesChanged(n)
@@ -285,7 +285,7 @@ func (h *Hub) flushOwner(owner int) {
 	ownStreams := len(h.byUser[owner]) > 0
 	h.mu.RUnlock()
 	if ownStreams {
-		h.sendToUser(owner, h.stateMessage(ctx, owner, p.kinds["event"], p.kinds["calendar"]))
+		h.sendToUser(owner, h.stateMessage(ctx, owner, p.kinds))
 	}
 
 	// 2. Teammates watching this owner: fresh busy/free status.
@@ -509,17 +509,31 @@ func (h *Hub) user(ctx context.Context, id int) *models.User {
 
 // ---- message builders --------------------------------------------------------------
 
-func (h *Hub) stateMessage(ctx context.Context, userID int, events, calendars bool) Message {
+// stateTypes maps a NOTIFY kind to the JMAP data type whose state it changes.
+var stateTypes = map[string]string{
+	"event":        "CalendarEvent",
+	"calendar":     "Calendar",
+	"contact":      "ContactCard",
+	"address_book": "AddressBook",
+}
+
+// allKinds selects every JMAP type, for the first frame of a new stream.
+var allKinds = map[string]bool{"event": true, "calendar": true, "contact": true, "address_book": true}
+
+// stateMessage is a JMAP StateChange with the current state of each type in kinds (NOTIFY
+// kinds, see stateTypes). The SSE id is the CalendarEvent state when it is included.
+func (h *Hub) stateMessage(ctx context.Context, userID int, kinds map[string]bool) Message {
 	changed := map[string]string{}
 	var id string
-	if events {
-		st, _ := h.store.GetJMAPState(ctx, userID, userID, "CalendarEvent")
-		changed["CalendarEvent"] = st
-		id = st
-	}
-	if calendars {
-		st, _ := h.store.GetJMAPState(ctx, userID, userID, "Calendar")
-		changed["Calendar"] = st
+	for kind, typ := range stateTypes {
+		if !kinds[kind] {
+			continue
+		}
+		st, _ := h.store.GetJMAPState(ctx, userID, userID, typ)
+		changed[typ] = st
+		if kind == "event" {
+			id = st
+		}
 	}
 	payload := map[string]interface{}{
 		"@type": "StateChange",

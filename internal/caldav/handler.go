@@ -45,8 +45,9 @@ func (h *Handler) SetPublicURL(baseURL string) { h.baseURL = baseURL }
 // ============================================================
 
 func (h *Handler) Options(c *fiber.Ctx) error {
-	c.Set("DAV", "1, 2, 3, calendar-access, calendar-schedule, calendar-auto-schedule")
-	c.Set("Allow", "OPTIONS, GET, HEAD, POST, PUT, DELETE, PROPFIND, PROPPATCH, REPORT, MKCALENDAR, MOVE, COPY, LOCK, UNLOCK")
+	// "addressbook" and "extended-mkcol": CardDAV (internal/carddav) shares the /dav tree.
+	c.Set("DAV", "1, 2, 3, calendar-access, calendar-schedule, calendar-auto-schedule, addressbook, extended-mkcol")
+	c.Set("Allow", "OPTIONS, GET, HEAD, POST, PUT, DELETE, PROPFIND, PROPPATCH, REPORT, MKCALENDAR, MKCOL, MOVE, COPY, LOCK, UNLOCK")
 	c.Set("Content-Type", "text/xml; charset=utf-8")
 	c.Set("MS-Author-Via", "DAV")
 	return c.SendStatus(200)
@@ -1011,6 +1012,8 @@ func (h *Handler) propfindPrincipal(tenantID, userID int, email, path string, re
 	props["resourcetype"] = `<D:resourcetype><D:collection/><D:principal/></D:resourcetype>`
 	props["current-user-principal"] = fmt.Sprintf(`<D:current-user-principal><D:href>%s</D:href></D:current-user-principal>`, principalPath)
 	props["calendar-home-set"] = fmt.Sprintf(`<C:calendar-home-set><D:href>%s</D:href></C:calendar-home-set>`, calHomePath)
+	// RFC 6352 §7.1.1: where the CardDAV address books are (internal/carddav)
+	props["addressbook-home-set"] = fmt.Sprintf(`<CR:addressbook-home-set xmlns:CR="urn:ietf:params:xml:ns:carddav"><D:href>%saddressbooks/</D:href></CR:addressbook-home-set>`, principalPath)
 	// RFC 6638: where to find the scheduling collections and which addresses identify this user
 	props["schedule-inbox-URL"] = fmt.Sprintf(`<C:schedule-inbox-URL><D:href>%sinbox/</D:href></C:schedule-inbox-URL>`, principalPath)
 	props["schedule-outbox-URL"] = fmt.Sprintf(`<C:schedule-outbox-URL><D:href>%soutbox/</D:href></C:schedule-outbox-URL>`, principalPath)

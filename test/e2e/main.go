@@ -46,6 +46,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"strconv"
 	"strings"
 	"sync"
@@ -903,6 +904,167 @@ func main() {
 	check("alice disconnects the app", code == 200, code)
 	code, _, body = form("/oauth/token", url.Values{"grant_type": {"refresh_token"}, "refresh_token": {toks.Refresh}, "client_id": {reg.ClientID}})
 	check("a disconnected app cannot refresh", code == 400 && strings.Contains(body, "invalid_grant"), code)
+
+	// ---- 10e. contacts: CardDAV, JMAP Contacts and the MCP contact tools on one address book ----
+	fmt.Println("== 10e. contacts: CardDAV + JMAP Contacts + MCP")
+	dav := func(method, path, body string, hdr map[string]string) (int, http.Header, string) {
+		var rd io.Reader
+		if body != "" {
+			rd = strings.NewReader(body)
+		}
+		req, _ := http.NewRequest(method, base+path, rd)
+		req.SetBasicAuth("alice@e2e.test", ap.Result.Password)
+		if body != "" {
+			req.Header.Set("Content-Type", "application/xml; charset=utf-8")
+		}
+		for k, v := range hdr {
+			req.Header.Set(k, v)
+		}
+		resp, err := noFollow.Do(req)
+		if err != nil {
+			return 0, nil, err.Error()
+		}
+		defer resp.Body.Close()
+		rb, _ := io.ReadAll(resp.Body)
+		return resp.StatusCode, resp.Header, string(rb)
+	}
+	resp, err = noFollow.Get(base + "/.well-known/carddav")
+	if err == nil {
+		resp.Body.Close()
+		check("/.well-known/carddav redirects to /dav/", resp.StatusCode >= 301 && resp.StatusCode <= 308 && strings.HasSuffix(resp.Header.Get("Location"), "/dav/"), resp.StatusCode, " ", resp.Header.Get("Location"))
+	} else {
+		check("/.well-known/carddav redirects to /dav/", false, err)
+	}
+	principal := "/dav/" + tenant + "/" + tenant + "/"
+	home := principal + "addressbooks/"
+	propAll := `<?xml version="1.0"?><D:propfind xmlns:D="DAV:"><D:allprop/></D:propfind>`
+	code, _, body = dav("PROPFIND", principal, `<?xml version="1.0"?><D:propfind xmlns:D="DAV:" xmlns:CR="urn:ietf:params:xml:ns:carddav"><D:prop><CR:addressbook-home-set/></D:prop></D:propfind>`, map[string]string{"Depth": "0"})
+	check("the principal advertises the address-book home", code == 207 && strings.Contains(body, home), code, " ", trim(body))
+	code, _, body = dav("PROPFIND", home, propAll, map[string]string{"Depth": "1"})
+	bookHref := regexp.MustCompile(regexp.QuoteMeta(home) + `[0-9a-f-]{36}/`).FindString(body)
+	check("the home lists a default address book (app password, Basic auth)", code == 207 && bookHref != "" && strings.Contains(body, "Contacts"), code, " ", trim(body))
+	code, _, body = dav("PROPFIND", bookHref, `<?xml version="1.0"?><D:propfind xmlns:D="DAV:"><D:prop><D:sync-token/></D:prop></D:propfind>`, map[string]string{"Depth": "0"})
+	tm := regexp.MustCompile(`<D:sync-token>([^<]+)</D:sync-token>`).FindStringSubmatch(body)
+	check("the address book has a sync token with the public URL", code == 207 && len(tm) == 2 && strings.HasPrefix(tm[1], base+"/sync/"), code, " ", trim(body))
+	code, _, body = dav("REPORT", bookHref, `<?xml version="1.0"?><CR:addressbook-query xmlns:D="DAV:" xmlns:CR="urn:ietf:params:xml:ns:carddav"><D:prop><CR:address-data/></D:prop><CR:filter><CR:prop-filter name="EMAIL"><CR:text-match match-type="equals">mullayam06@outlook.com</CR:text-match></CR:prop-filter></CR:filter></CR:addressbook-query>`, map[string]string{"Depth": "1"})
+	check("a new address book starts with the default contact (Mulayam Singh, Software Engineer, Enjoys)", code == 207 && strings.Contains(body, "FN:Mulayam Singh") && strings.Contains(body, "https://enjoys.in") && strings.Contains(body, "+91 93063 73743") && strings.Contains(body, "TITLE:Software Engineer"), code, " ", trim(body))
+	syncToken := ""
+	if len(tm) == 2 {
+		syncToken = tm[1]
+	}
+
+	card := "BEGIN:VCARD\r\nVERSION:4.0\r\nUID:urn:uuid:e2e-grace\r\nFN:Grace Hopper\r\nN:Hopper;Grace;;;\r\n" +
+		"EMAIL;TYPE=work:grace@navy.e2e.test\r\nTEL;TYPE=cell:+1 555 0100\r\nX-E2E-KEEP:kept\r\nEND:VCARD\r\n"
+	cardPath := bookHref + "grace.vcf"
+	code, hdr, body = dav("PUT", cardPath, card, map[string]string{"Content-Type": "text/vcard; charset=utf-8", "If-None-Match": "*"})
+	etag := ""
+	if hdr != nil {
+		etag = hdr.Get("ETag")
+	}
+	check("CardDAV PUT creates a contact with an ETag", code == 201 && etag != "", code, " ", trim(body))
+	code, hdr, body = dav("GET", cardPath, "", nil)
+	check("GET returns the vCard byte for byte", code == 200 && body == card && hdr != nil && strings.HasPrefix(hdr.Get("Content-Type"), "text/vcard"), code)
+	code, _, _ = dav("PUT", cardPath, card, map[string]string{"Content-Type": "text/vcard", "If-None-Match": "*"})
+	check("PUT with If-None-Match: * on an existing contact → 412", code == 412, code)
+	code, _, body = dav("PUT", bookHref+"dup.vcf", card, map[string]string{"Content-Type": "text/vcard"})
+	check("the same UID under another name → 409 no-uid-conflict", code == 409 && strings.Contains(body, "no-uid-conflict"), code, " ", trim(body))
+	code, _, body = dav("REPORT", bookHref, `<?xml version="1.0"?><D:sync-collection xmlns:D="DAV:"><D:sync-token>`+syncToken+`</D:sync-token><D:sync-level>1</D:sync-level><D:prop><D:getetag/></D:prop></D:sync-collection>`, nil)
+	check("sync-collection from the old token lists the new contact", code == 207 && strings.Contains(body, "grace.vcf"), code, " ", trim(body))
+	code, _, body = dav("REPORT", bookHref, `<?xml version="1.0"?><CR:addressbook-query xmlns:D="DAV:" xmlns:CR="urn:ietf:params:xml:ns:carddav"><D:prop><D:getetag/></D:prop><CR:filter><CR:prop-filter name="EMAIL"><CR:text-match match-type="contains">navy.e2e</CR:text-match></CR:prop-filter></CR:filter></CR:addressbook-query>`, map[string]string{"Depth": "1"})
+	check("addressbook-query by email finds it", code == 207 && strings.Contains(body, "grace.vcf"), code, " ", trim(body))
+
+	jmapCall := func(c client, method string, args map[string]any) map[string]any {
+		args["accountId"] = tenant + ":" + tenant // the session's accountId
+		code, b := c.do("POST", "/jmap/api", map[string]any{
+			"using":       []string{"urn:ietf:params:jmap:core", "urn:ietf:params:jmap:contacts"},
+			"methodCalls": []any{[]any{method, args, "c1"}},
+		}, nil)
+		var r struct{ MethodResponses [][]json.RawMessage }
+		_ = json.Unmarshal(b, &r)
+		if code != 200 || len(r.MethodResponses) == 0 || len(r.MethodResponses[0]) < 2 {
+			return map[string]any{"_error": fmt.Sprint(code, " ", string(b))}
+		}
+		var name string
+		_ = json.Unmarshal(r.MethodResponses[0][0], &name)
+		out := map[string]any{}
+		_ = json.Unmarshal(r.MethodResponses[0][1], &out)
+		if name == "error" {
+			out["_error"] = string(r.MethodResponses[0][1])
+		}
+		return out
+	}
+	code, b = alice.do("GET", "/jmap/session", nil, nil)
+	check("the JMAP session advertises urn:ietf:params:jmap:contacts", code == 200 && strings.Contains(string(b), "urn:ietf:params:jmap:contacts"), code)
+	q := jmapCall(alice, "ContactCard/query", map[string]any{"filter": map[string]any{"email": "grace@navy"}})
+	ids, _ := q["ids"].([]any)
+	check("JMAP ContactCard/query finds the CardDAV contact", len(ids) == 1, q)
+	cardID, _ := func() (string, bool) {
+		if len(ids) == 1 {
+			s, ok := ids[0].(string)
+			return s, ok
+		}
+		return "", false
+	}()
+	g := jmapCall(alice, "ContactCard/get", map[string]any{"ids": []string{cardID}})
+	gl, _ := g["list"].([]any)
+	gotName := ""
+	if len(gl) == 1 {
+		if n, ok := gl[0].(map[string]any)["name"].(map[string]any); ok {
+			gotName, _ = n["full"].(string)
+		}
+	}
+	check("ContactCard/get shows it as JSContact", gotName == "Grace Hopper", g)
+	sres := jmapCall(alice, "ContactCard/set", map[string]any{"update": map[string]any{cardID: map[string]any{
+		"emails/e1/address": "grace@yale.e2e.test",
+	}}})
+	updMap, _ := sres["updated"].(map[string]any)
+	_, updated := updMap[cardID]
+	check("ContactCard/set patches an email", updated, sres)
+	code, hdr, body = dav("GET", cardPath, "", nil)
+	check("CardDAV sees the JMAP change, other properties kept", code == 200 && strings.Contains(body, "grace@yale.e2e.test") && strings.Contains(body, "X-E2E-KEEP:kept") && hdr.Get("ETag") != etag, code, " ", trim(body))
+	if hdr != nil {
+		etag = hdr.Get("ETag")
+	}
+
+	mcpTool := func(c client, name string, args map[string]any) (int, string) {
+		code, b := c.do("POST", "/mcp", map[string]any{"jsonrpc": "2.0", "id": 7, "method": "tools/call",
+			"params": map[string]any{"name": name, "arguments": args}},
+			map[string]string{"Accept": "application/json, text/event-stream"})
+		return code, string(b)
+	}
+	code, body = mcpTool(alice, "search_contacts", map[string]any{"query": "grace"})
+	check("MCP search_contacts finds her new email", code == 200 && strings.Contains(body, "grace@yale.e2e.test") && !strings.Contains(body, `"isError":true`), code, " ", trim(body))
+	code, body = mcpTool(alice, "create_contact", map[string]any{"name": "Alan Turing", "emails": []any{map[string]any{"address": "alan@e2e.test", "type": "work"}}})
+	check("MCP create_contact adds a contact", code == 200 && strings.Contains(body, "alan@e2e.test") && !strings.Contains(body, `"isError":true`), code, " ", trim(body))
+	code, _, body = dav("PROPFIND", bookHref, `<?xml version="1.0"?><D:propfind xmlns:D="DAV:"><D:prop><D:getetag/></D:prop></D:propfind>`, map[string]string{"Depth": "1"})
+	check("CardDAV lists the contact made over MCP (with the default contact and Grace)", code == 207 && strings.Count(body, ".vcf") == 3, code, " ", trim(body))
+
+	beforeDel, _ := jmapCall(alice, "ContactCard/get", map[string]any{"ids": []string{}})["state"].(string)
+	code, _, _ = dav("DELETE", cardPath, "", map[string]string{"If-Match": `"stale"`})
+	check("DELETE with a stale If-Match → 412", code == 412, code)
+	code, _, _ = dav("DELETE", cardPath, "", map[string]string{"If-Match": etag})
+	check("DELETE with the current ETag", code == 204, code)
+	code, _, body = dav("REPORT", bookHref, `<?xml version="1.0"?><D:sync-collection xmlns:D="DAV:"><D:sync-token>`+syncToken+`</D:sync-token><D:sync-level>1</D:sync-level><D:prop><D:getetag/></D:prop></D:sync-collection>`, nil)
+	check("sync-collection reports the deleted contact as 404", code == 207 && strings.Contains(body, "grace.vcf") && strings.Contains(body, "404"), code, " ", trim(body))
+	ch := jmapCall(alice, "ContactCard/changes", map[string]any{"sinceState": beforeDel})
+	destroyed, _ := ch["destroyed"].([]any)
+	check("ContactCard/changes reports it destroyed", len(destroyed) == 1 && destroyed[0] == cardID, ch)
+
+	// Someone else's address books stay closed.
+	carolDAV := func(method, path string) int {
+		req, _ := http.NewRequest(method, base+path, nil)
+		req.Header.Set("Authorization", "Bearer "+carol.token)
+		req.Header.Set("Depth", "1")
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			return 0
+		}
+		resp.Body.Close()
+		return resp.StatusCode
+	}
+	check("carol cannot list alice's address books", carolDAV("PROPFIND", home) == 403)
+	cq := jmapCall(carol, "ContactCard/query", map[string]any{})
+	check("carol's JMAP account cannot be pointed at alice's", cq["_error"] != nil && strings.Contains(fmt.Sprint(cq["_error"]), "accountNotFound"), cq)
 
 	// ---- 11. a server with no way to send ----
 	fmt.Println("== 11. restart without server SMTP: nothing configured")

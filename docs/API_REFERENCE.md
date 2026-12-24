@@ -615,16 +615,24 @@ JMAP Session resource (RFC 8620 §2). Returns capabilities, accounts, API URLs.
       "supportsAvailability": true,
       "maxCalendarsPerEvent": 1,
       "maxAttendeesPerEvent": 3000
-    }
+    },
+    "urn:ietf:params:jmap:contacts": {}
   },
   "accounts": {
     "{tenant}:{user}": {
       "name": "user@example.com",
       "isPersonal": true,
-      "isReadOnly": false
+      "isReadOnly": false,
+      "accountCapabilities": {
+        "urn:ietf:params:jmap:calendars": {},
+        "urn:ietf:params:jmap:contacts": { "maxAddressBooksPerCard": 1, "mayCreateAddressBook": true }
+      }
     }
   },
-  "primaryAccounts": { "urn:ietf:params:jmap:calendars": "{tenant}:{user}" },
+  "primaryAccounts": {
+    "urn:ietf:params:jmap:calendars": "{tenant}:{user}",
+    "urn:ietf:params:jmap:contacts": "{tenant}:{user}"
+  },
   "username": "user@example.com",
   "apiUrl": "http://localhost:8443/jmap/api",
   "downloadUrl": "http://localhost:8443/jmap/download/{accountId}/{blobId}/{name}",
@@ -656,6 +664,42 @@ JMAP API endpoint (RFC 8620 §3). Accepts batched method calls.
 - `CalendarEvent/set` — Create/update/delete events (maximum 3,000 attendees per event; requests exceeding 3,000 return `invalidProperties`)
 - `CalendarEvent/query` — Query events with filters
 - `CalendarEvent/changes` — Get changes since a sync state
+
+**Contacts** (`urn:ietf:params:jmap:contacts`, RFC 9610). The `accountId` must be the session's
+`{tenant}:{user}` (anything else is `accountNotFound`). Cards are JSContact (RFC 9553) objects with
+`id` and `addressBookIds`; CalDev stores them as vCards (RFC 9555 mapping), so the same contacts
+are on CardDAV. A card changed over JMAP keeps every vCard property JSContact has no mapping for,
+and JSContact properties without a vCard mapping are kept in `JSPROP` lines.
+
+- `AddressBook/get` — address books (`id`, `name`, `description`, `sortOrder`, `isDefault`,
+  `isSubscribed`, `shareWith` = null, `myRights`)
+- `AddressBook/changes` — empty for the current state, otherwise `cannotCalculateChanges` (refetch
+  with `/get`)
+- `AddressBook/set` — create / update / destroy; `onDestroyRemoveContents` (without it a book with
+  contacts is `addressBookHasContents`), `onSuccessSetIsDefault`, `ifInState`. Sharing is refused
+  (`forbidden`)
+- `ContactCard/get` — cards by id (`ids: null` = all, at most 500), `properties`
+- `ContactCard/changes` — created / updated / destroyed since a state, `maxChanges`
+- `ContactCard/query` — filter `inAddressBook`, `uid`, `hasMember`, `kind`, `createdBefore/After`,
+  `updatedBefore/After`, `text`, `name`, `name/given`, `name/surname`, `name/surname2`, `nickname`,
+  `organization`, `email`, `phone`, `onlineService`, `address`, `note`, with `AND`/`OR`/`NOT`; sort
+  by `name` (default), `name/given`, `name/surname`, `name/surname2`, `created`, `updated`;
+  `position`, `anchor`, `limit` (at most 500)
+- `ContactCard/queryChanges` — always `cannotCalculateChanges`
+- `ContactCard/set` — create (default address book when `addressBookIds` is absent; a missing
+  `uid` becomes `urn:uuid:…`), update with a PatchObject (moving between books through
+  `addressBookIds`), destroy; `ifInState`; a duplicate `uid` is `alreadyExists`
+
+```json
+["ContactCard/set", {"accountId": "{tenant}:{user}", "create": {"c1": {
+  "@type": "Card", "version": "1.0",
+  "name": {"full": "Asha Rao", "components": [{"kind": "given", "value": "Asha"}, {"kind": "surname", "value": "Rao"}]},
+  "emails": {"e1": {"address": "asha@example.com", "contexts": {"work": true}}},
+  "phones": {"p1": {"number": "+91 90000 00000", "features": {"mobile": true}}}
+}}}, "s0"]
+```
+
+`/jmap/eventsource` sends `ContactCard` and `AddressBook` states in its `StateChange` frames.
 
 **Response:**
 ```json
@@ -695,6 +739,43 @@ Full RFC 4791/4918 WebDAV/CalDAV implementation. Path structure:
 - `MOVE` — Move event between calendars
 - `COPY` — Copy event
 - `LOCK` / `UNLOCK` — WebDAV locking
+
+The principal also advertises `addressbook-home-set` for CardDAV (section 11a).
+
+---
+
+## 11a. CardDAV — `/dav/{tenant}/{user}/addressbooks/`
+
+Auth: **Basic Auth** (email + app password) or **JWT Bearer**, as CalDAV. Only your own
+`/dav/{tenant}/{user}/` is served (`403` otherwise).
+
+```
+/.well-known/carddav                                → 307 to /dav/ (public, RFC 6764)
+/dav/{tenant}/{user}/addressbooks/                  → Address-book home (default "Contacts" book created on first use)
+/dav/{tenant}/{user}/addressbooks/{book}/           → Address book
+/dav/{tenant}/{user}/addressbooks/{book}/{name}.vcf → Contact
+```
+
+**Methods (RFC 6352):**
+- `PROPFIND` — home (Depth 1 lists books), address book (`displayname`, `addressbook-description`,
+  `getctag`, `sync-token`, `supported-address-data` 3.0/4.0, `max-resource-size` 1048576,
+  `supported-report-set`; Depth 1 lists contacts), contact (`getetag`, `getcontenttype`,
+  `getcontentlength`, `getlastmodified`, `address-data`)
+- `PROPPATCH` — `displayname`, `addressbook-description` (all or nothing)
+- `MKCOL` — extended MKCOL creates an address book; the `{book}` segment must be a lowercase UUID
+- `GET` / `HEAD` — the stored vCard, `text/vcard; charset=utf-8`, with its ETag
+- `PUT` — store a vCard exactly as sent. One card, `VERSION` 3.0 or 4.0, `UID` required, at most
+  1 MiB. `201` new / `204` replaced, with the ETag. `If-Match` / `If-None-Match` → `412` when they
+  fail. Errors: `415` not a vCard content type; `403 valid-address-data`; `403 max-resource-size`;
+  `409 no-uid-conflict` (the UID is another contact's, its href in the body)
+- `DELETE` — a contact (`If-Match` honoured) or an address book
+- `REPORT` — `addressbook-multiget`; `addressbook-query` (`prop-filter` / `text-match` with
+  `contains`, `equals`, `starts-with`, `ends-with`, negation, `is-not-defined`, `anyof`/`allof`;
+  collations `i;ascii-casemap`, `i;unicode-casemap`, `i;octet`; `nresults`); `sync-collection`
+  (deleted contacts as `404`, unknown token `403 valid-sync-token`)
+
+Not supported: `param-filter` (`403 supported-filter`), `address-data` conversion between vCard
+versions or property subsets (the stored card is returned), locks.
 
 ---
 
@@ -821,11 +902,13 @@ All JSON field names match these models exactly.
 |---|---|---|---|
 | `GET` | `/health` | None | Health check |
 | `ALL` | `/.well-known/caldav` | None (public) | CalDAV discovery (RFC 6764): `307` → `/dav/` |
+| `ALL` | `/.well-known/carddav` | None (public) | CardDAV discovery (RFC 6764): `307` → `/dav/` |
 | `GET` | `/.well-known/jmap` | None (public) | JMAP autodiscovery (RFC 8620 §2.2): `307` → `/jmap/session` |
 | `PROPFIND` | `/dav/` | Basic/JWT | DAV context root: returns `current-user-principal` |
 | `*` | `/dav/{tenant}/{user}/...` | Basic/JWT | CalDAV (WebDAV methods) |
+| `*` | `/dav/{tenant}/{user}/addressbooks/...` | Basic/JWT | CardDAV address books and contacts |
 | `GET` | `/jmap/session` | JWT | JMAP session resource |
-| `POST` | `/jmap/api` | JWT | JMAP method calls |
+| `POST` | `/jmap/api` | JWT | JMAP method calls (calendars and contacts) |
 | `GET` | `/feeds/{tenant}/{user}/` | Basic/JWT | ICS feed index (JSON) |
 | `GET` | `/feeds/{tenant}/{user}/{cal}.ics` | Basic/JWT | Single calendar ICS feed |
 | `GET` | `/feeds/{tenant}/{user}/all.ics` | Basic/JWT | Merged ICS feed |

@@ -162,7 +162,8 @@ func TestToolList(t *testing.T) {
 	for _, tool := range res.Tools {
 		tools[tool.Name] = tool
 	}
-	for _, name := range []string{"get_current_user", "list_calendars", "list_events", "get_event", "create_event", "update_event", "delete_event", "get_availability"} {
+	for _, name := range []string{"get_current_user", "list_calendars", "list_events", "get_event", "create_event", "update_event", "delete_event", "get_availability",
+		"list_address_books", "search_contacts", "get_contact", "create_contact", "update_contact", "delete_contact"} {
 		if tools[name] == nil {
 			t.Errorf("tool %s missing", name)
 		}
@@ -385,9 +386,9 @@ func TestBrand(t *testing.T) {
 		in                       Brand
 		title, slug, description string
 	}{
-		{Brand{Name: "Airsend", PoweredBy: "Enjoys"}, "Airsend Calendar", "airsend-calendar", "Airsend Calendar: read and manage your calendar. Powered by Enjoys"},
-		{Brand{}, "Airsend Calendar", "airsend-calendar", "Airsend Calendar: read and manage your calendar."},
-		{Brand{Name: "Acme Corp"}, "Acme Corp Calendar", "acme-corp-calendar", "Acme Corp Calendar: read and manage your calendar."},
+		{Brand{Name: "Airsend", PoweredBy: "Enjoys"}, "Airsend Calendar", "airsend-calendar", "Airsend Calendar: read and manage your calendar and contacts. Powered by Enjoys"},
+		{Brand{}, "Airsend Calendar", "airsend-calendar", "Airsend Calendar: read and manage your calendar and contacts."},
+		{Brand{Name: "Acme Corp"}, "Acme Corp Calendar", "acme-corp-calendar", "Acme Corp Calendar: read and manage your calendar and contacts."},
 	} {
 		if c.in.Title() != c.title || c.in.slug() != c.slug || c.in.Description() != c.description {
 			t.Errorf("%+v: %q %q %q", c.in, c.in.Title(), c.in.slug(), c.in.Description())

@@ -248,3 +248,28 @@ func TestMCPAuthorizationServersDefault(t *testing.T) {
 		t.Fatalf("custom = %v", got)
 	}
 }
+
+func TestDefaultContact(t *testing.T) {
+	keys := []string{"DEFAULT_CONTACT_NAME", "DEFAULT_CONTACT_EMAIL", "DEFAULT_CONTACT_ORG", "DEFAULT_CONTACT_URL",
+		"DEFAULT_CONTACT_PHONE", "DEFAULT_CONTACT_TITLE", "DEFAULT_CONTACT_NOTE"}
+	for _, k := range keys {
+		t.Setenv(k, "x")
+		os.Unsetenv(k)
+	}
+	want := DefaultContactConfig{Name: "Mulayam Singh", Email: "mullayam06@outlook.com", Organization: "Enjoys", URL: "https://enjoys.in",
+		Phone: "+91 93063 73743", Title: "Software Engineer", Note: "enjoys.in"}
+	if c := Load(); c.DefaultContact != want {
+		t.Fatalf("default contact = %+v", c.DefaultContact)
+	}
+	t.Setenv("DEFAULT_CONTACT_NAME", " Support ")
+	t.Setenv("DEFAULT_CONTACT_EMAIL", "help@acme.example")
+	if c := Load(); c.DefaultContact.Name != "Support" || c.DefaultContact.Email != "help@acme.example" || c.DefaultContact.URL != "https://enjoys.in" {
+		t.Fatalf("override = %+v", c.DefaultContact)
+	}
+	for _, k := range keys { // set but empty: no starter contact
+		t.Setenv(k, "")
+	}
+	if c := Load(); c.DefaultContact != (DefaultContactConfig{}) {
+		t.Fatalf("off = %+v", c.DefaultContact)
+	}
+}

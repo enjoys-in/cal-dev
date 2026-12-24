@@ -17,6 +17,7 @@ import (
 	"github.com/enjoys-in/cal-dev/internal/auth"
 	"github.com/enjoys-in/cal-dev/internal/availability"
 	"github.com/enjoys-in/cal-dev/internal/caldav"
+	"github.com/enjoys-in/cal-dev/internal/carddav"
 	"github.com/enjoys-in/cal-dev/internal/config"
 	"github.com/enjoys-in/cal-dev/internal/driver"
 	"github.com/enjoys-in/cal-dev/internal/feeds"
@@ -33,6 +34,7 @@ import (
 	"github.com/enjoys-in/cal-dev/internal/smtp"
 	"github.com/enjoys-in/cal-dev/internal/store"
 	extsync "github.com/enjoys-in/cal-dev/internal/sync"
+	"github.com/enjoys-in/cal-dev/internal/vcard"
 	"github.com/enjoys-in/cal-dev/internal/version"
 	"github.com/gofiber/fiber/v2"
 	"github.com/gofiber/fiber/v2/middleware/adaptor"
@@ -82,6 +84,8 @@ func main() {
 		log.Fatalf("%v", err)
 	}
 	db.SetDirectory(drv.Directory())
+	db.SetPublicURL(cfg.Server.PublicURL())
+	db.SetStarterContact(vcard.Starter(cfg.DefaultContact)) // DEFAULT_CONTACT_*: new address books start with it
 	log.Printf("Mode: %s (accounts from a host directory: %v, mail relay: %v, MCP API keys: %s)",
 		drv.Name(), drv.Directory() != nil, drv.MailRelay() != nil, describeKeys(drv.MCPKeys()))
 
@@ -110,6 +114,7 @@ func main() {
 		"migrations/013_calendar_mail_delivery.sql",
 		"migrations/014_mcp_keys.sql",
 		"migrations/015_oauth.sql",
+		"migrations/016_contacts.sql",
 	}
 	// The original layout: schema/full_init.sql already contains what these built. A database
 	// created from that file (no migration history) skips them; 009 onward still run, which is
@@ -185,6 +190,8 @@ func main() {
 	caldavHandler := caldav.NewHandler(db, schedulingSvc)
 	caldavHandler.SetAvailability(availSvc)
 	caldavHandler.SetPublicURL(cfg.Server.PublicURL()) // prefix of new calendars' sync tokens
+	// CardDAV address books, under /dav/{tenant}/{user}/addressbooks/
+	carddavHandler := carddav.NewHandler(db)
 	// Advertised in the JMAP session (apiUrl, eventSourceUrl): the public URL (CALDEV_PUBLIC_URL, or
 	// https://calender.airsend.in by default).
 	baseURL := cfg.Server.PublicURL()
@@ -210,7 +217,7 @@ func main() {
 		EnableIPValidation:      true,
 		RequestMethods: append(fiber.DefaultMethods,
 			"PROPFIND", "PROPPATCH", "MKCALENDAR", "REPORT",
-			"LOCK", "UNLOCK", "MOVE", "COPY",
+			"LOCK", "UNLOCK", "MOVE", "COPY", "MKCOL",
 		),
 	})
 
@@ -243,9 +250,11 @@ func main() {
 	// Well-Known Discovery — public on purpose: clients probe these before they have
 	// credentials, and each only redirects (the target does the authentication).
 	//   RFC 6764 §6   /.well-known/caldav → /dav/
+	//   RFC 6764 §6   /.well-known/carddav → /dav/
 	//   RFC 8620 §2.2 /.well-known/jmap   → /jmap/session
 	// ============================================================
 	app.All("/.well-known/caldav", caldavHandler.WellKnown)
+	app.All("/.well-known/carddav", carddavHandler.WellKnown)
 	app.Get("/.well-known/jmap", jmapHandler.WellKnown)
 
 	// ============================================================
@@ -278,6 +287,14 @@ func main() {
 	davGroup.All("/:tenant/:user/calendars/:calendar", handleDAVMethod(caldavHandler))
 	davGroup.All("/:tenant/:user/calendars/:calendar/", handleDAVMethod(caldavHandler))
 	davGroup.All("/:tenant/:user/calendars/:calendar/:event", handleDAVMethod(caldavHandler))
+
+	// CardDAV (RFC 6352): address-book home, address books and contacts. OPTIONS is answered
+	// by the CalDAV handler above for every path; its DAV header lists "addressbook".
+	davGroup.All("/:tenant/:user/addressbooks", carddavHandler.Handle)
+	davGroup.All("/:tenant/:user/addressbooks/", carddavHandler.Handle)
+	davGroup.All("/:tenant/:user/addressbooks/:book", carddavHandler.Handle)
+	davGroup.All("/:tenant/:user/addressbooks/:book/", carddavHandler.Handle)
+	davGroup.All("/:tenant/:user/addressbooks/:book/:card", carddavHandler.Handle)
 
 	// ============================================================
 	// JMAP Routes — /jmap/...

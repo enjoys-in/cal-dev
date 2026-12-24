@@ -14,6 +14,7 @@ import (
 	"github.com/enjoys-in/cal-dev/internal/driver"
 	"github.com/enjoys-in/cal-dev/internal/models"
 	"github.com/enjoys-in/cal-dev/internal/recurrence"
+	"github.com/enjoys-in/cal-dev/internal/vcard"
 	"github.com/google/uuid"
 	"github.com/lib/pq"
 	_ "github.com/lib/pq"
@@ -25,7 +26,16 @@ type Store struct {
 	// dir is the host system's account list (driver.Driver.Directory); nil: CalDev's own
 	// accounts only. See SetDirectory.
 	dir driver.Directory
+	// publicURL is CALDEV_PUBLIC_URL: new address books' sync tokens start with "<publicURL>/sync/"
+	// (empty: the legacy placeholder prefix). See SetPublicURL.
+	publicURL string
+	// starter is the contact new default address books start with. See SetStarterContact.
+	starter vcard.Starter
 }
+
+// SetPublicURL sets the public base URL that new address books' sync tokens are prefixed with.
+// Call it once at startup, before serving.
+func (s *Store) SetPublicURL(u string) { s.publicURL = u }
 
 // SetDirectory sets the host system's account list that new accounts are copied from and
 // internal accounts are checked against (nil: none). Call it once at startup, before serving.
@@ -889,6 +899,9 @@ func (s *Store) UpdateSchedulingMessageStatus(ctx context.Context, id, status, e
 // ============================================================
 
 func (s *Store) GetJMAPState(ctx context.Context, tenantID, userID int, entityType string) (string, error) {
+	if entityType == "ContactCard" {
+		return s.GetContactState(ctx, tenantID)
+	}
 	if entityType == "CalendarEvent" {
 		var maxID sql.NullInt64
 		query := `SELECT MAX(id) FROM sync_changes WHERE tenant_id = $1`

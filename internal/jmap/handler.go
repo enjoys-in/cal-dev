@@ -167,6 +167,7 @@ func (h *Handler) session(tenantID, userID int, email string) models.JMAPSession
 				"maxCalendarsPerEvent": 1,
 				"maxAttendeesPerEvent": models.MaxAttendeesPerEvent,
 			},
+			contactsCapability: map[string]interface{}{},
 		},
 		Accounts: map[string]interface{}{
 			accountID: map[string]interface{}{
@@ -175,11 +176,13 @@ func (h *Handler) session(tenantID, userID int, email string) models.JMAPSession
 				"isReadOnly": false,
 				"accountCapabilities": map[string]interface{}{
 					"urn:ietf:params:jmap:calendars": map[string]interface{}{},
+					contactsCapability:               contactsAccountCapability,
 				},
 			},
 		},
 		PrimaryAccounts: map[string]string{
 			"urn:ietf:params:jmap:calendars": accountID,
+			contactsCapability:               accountID,
 		},
 		Username:       email,
 		APIURL:         h.baseURL + "/jmap/api",
@@ -261,6 +264,22 @@ func (h *Handler) dispatchMethod(c *fiber.Ctx, tenantID, userID int, call *JMAPM
 		return h.calendarSet(c, tenantID, userID, call)
 	case "Principal/getAvailability":
 		return h.principalGetAvailability(c, userID, call)
+	case "AddressBook/get":
+		return h.addressBookGet(c, tenantID, userID, call)
+	case "AddressBook/changes":
+		return h.addressBookChanges(c, tenantID, userID, call)
+	case "AddressBook/set":
+		return h.addressBookSet(c, tenantID, userID, call)
+	case "ContactCard/get":
+		return h.contactCardGet(c, tenantID, userID, call)
+	case "ContactCard/changes":
+		return h.contactCardChanges(c, tenantID, userID, call)
+	case "ContactCard/query":
+		return h.contactCardQuery(c, tenantID, userID, call)
+	case "ContactCard/queryChanges":
+		return h.contactCardQueryChanges(c, tenantID, userID, call)
+	case "ContactCard/set":
+		return h.contactCardSet(c, tenantID, userID, call)
 	default:
 		return []interface{}{"error", map[string]string{
 			"type":        "unknownMethod",
@@ -1641,7 +1660,8 @@ func writeSSE(w *bufio.Writer, m realtime.Message) error {
 }
 
 // EventSource streams live updates over Server-Sent Events (RFC 8620 §7.3):
-//   - event "state":        JMAP StateChange for the caller's own account
+//   - event "state":        JMAP StateChange for the caller's own account (CalendarEvent,
+//     Calendar, ContactCard, AddressBook)
 //   - event "availability": busy/free status of teammates who share availability with the caller
 //   - event "shares":       a share involving the caller changed; re-read the share lists
 //   - event "reminder":     a meeting countdown (15/10/5/0 min) is due; show it as a notification
@@ -1734,6 +1754,8 @@ func (h *Handler) eventSourceOnce(c *fiber.Ctx, tenantID, userID int) error {
 
 	state, _ := h.store.GetJMAPState(c.UserContext(), tenantID, userID, "CalendarEvent")
 	calState, _ := h.store.GetJMAPState(c.UserContext(), tenantID, userID, "Calendar")
+	cardState, _ := h.store.GetJMAPState(c.UserContext(), tenantID, userID, "ContactCard")
+	bookState, _ := h.store.GetJMAPState(c.UserContext(), tenantID, userID, "AddressBook")
 
 	payload := map[string]interface{}{
 		"@type": "StateChange",
@@ -1741,6 +1763,8 @@ func (h *Handler) eventSourceOnce(c *fiber.Ctx, tenantID, userID int) error {
 			accountID: map[string]string{
 				"CalendarEvent": state,
 				"Calendar":      calState,
+				"ContactCard":   cardState,
+				"AddressBook":   bookState,
 			},
 		},
 	}
