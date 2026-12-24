@@ -15,7 +15,9 @@ package mcpserver
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"net/http"
+	"strings"
 
 	mcpauth "github.com/modelcontextprotocol/go-sdk/auth"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
@@ -48,10 +50,46 @@ type Options struct {
 	JMAP JMAP
 	// Version is reported to clients as the server version (version.Version).
 	Version string
+	// Brand names the server for clients (BRAND_*).
+	Brand Brand
+}
+
+// Brand is the product shown to MCP clients (config.BrandConfig).
+type Brand struct {
+	Name      string // "Airsend": server "Airsend Calendar" (airsend-calendar); empty = Airsend
+	PoweredBy string // "Enjoys": "Powered by Enjoys" in the description; empty = none
+	URL       string // website; empty = none
+}
+
+func (b Brand) name() string {
+	if n := strings.TrimSpace(b.Name); n != "" {
+		return n
+	}
+	return "Airsend"
+}
+
+// Title is the server title: "<Name> Calendar".
+func (b Brand) Title() string { return b.name() + " Calendar" }
+
+// slug is Title as an implementation name: lower case, words joined by "-".
+func (b Brand) slug() string {
+	parts := strings.FieldsFunc(strings.ToLower(b.Title()), func(r rune) bool {
+		return !(r >= 'a' && r <= 'z' || r >= '0' && r <= '9')
+	})
+	return strings.Join(parts, "-")
+}
+
+// Description is "<Title>: read and manage your calendar. Powered by <PoweredBy>".
+func (b Brand) Description() string {
+	d := b.Title() + ": read and manage your calendar."
+	if p := strings.TrimSpace(b.PoweredBy); p != "" {
+		d += " Powered by " + p
+	}
+	return d
 }
 
 // instructions is sent to clients at initialization; models read it before the tool list.
-const instructions = `Airsend Calendar for the signed-in account.
+const instructions = `%s for the signed-in account.
 Times are RFC 3339 (2026-12-20T09:00:00+05:30). In create_event and update_event a time without
 an offset (2026-12-20T09:00:00) is read in the event's time_zone, an IANA name such as
 Asia/Kolkata. Call get_current_user for the account's own email. Find event ids with list_events
@@ -59,17 +97,17 @@ before calling get_event, update_event or delete_event. Creating, changing or de
 that has attendees emails them an invitation, update or cancellation: confirm with the user first.`
 
 // NewServer returns the MCP server with every CalDev tool registered.
-func NewServer(j JMAP, version string) *mcp.Server {
+func NewServer(j JMAP, version string, brand Brand) *mcp.Server {
 	if version == "" {
 		version = "1.0.0"
 	}
 	s := mcp.NewServer(&mcp.Implementation{
-		Name:        "airsend-calendar",
-		Title:       "Airsend Calendar",
-		Description: "Airsend Calendar: read and manage your calendar. Powered by enjoys.in",
-		WebsiteURL:  "https://airsend.in",
+		Name:        brand.slug(),
+		Title:       brand.Title(),
+		Description: brand.Description(),
+		WebsiteURL:  strings.TrimSpace(brand.URL),
 		Version:     version,
-	}, &mcp.ServerOptions{Instructions: instructions})
+	}, &mcp.ServerOptions{Instructions: fmt.Sprintf(instructions, brand.Title())})
 	registerCalendarTools(s, j)
 	return s
 }
@@ -78,7 +116,7 @@ func NewServer(j JMAP, version string) *mcp.Server {
 // transport answering with application/json (no server-held sessions, so any instance can
 // serve any request, and nothing streams through the Fiber adaptor).
 func Handler(opts Options) http.Handler {
-	server := NewServer(opts.JMAP, opts.Version)
+	server := NewServer(opts.JMAP, opts.Version, opts.Brand)
 	transport := mcp.NewStreamableHTTPHandler(func(*http.Request) *mcp.Server { return server }, &mcp.StreamableHTTPOptions{
 		Stateless:    true,
 		JSONResponse: true,
@@ -100,11 +138,11 @@ func Handler(opts Options) http.Handler {
 }
 
 // ResourceMetadata is the protected-resource metadata (RFC 9728) served at MetadataPath.
-func ResourceMetadata(publicURL string, authorizationServers []string) *oauthex.ProtectedResourceMetadata {
+func ResourceMetadata(publicURL string, authorizationServers []string, brand Brand) *oauthex.ProtectedResourceMetadata {
 	return &oauthex.ProtectedResourceMetadata{
 		Resource:               publicURL + Path,
 		AuthorizationServers:   authorizationServers,
 		BearerMethodsSupported: []string{"header"},
-		ResourceName:           "Airsend Calendar",
+		ResourceName:           brand.Title(),
 	}
 }

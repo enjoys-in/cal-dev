@@ -23,6 +23,7 @@ type Config struct {
 	Airsend  AirsendConfig
 	Mail     MailConfig
 	MCP      MCPConfig
+	Brand    BrandConfig
 }
 
 // MCPConfig controls the Model Context Protocol endpoint (/mcp), which lets AI clients use the
@@ -40,7 +41,39 @@ type MCPConfig struct {
 	// IntrospectURL is airsend-api's MCP API key check (AIRSEND_MCP_INTROSPECT_URL, default
 	// derived from AIRSEND_INTERNAL_URL). Signed with AIRSEND_INTERNAL_TOKEN / _SECRET.
 	IntrospectURL string
+	// AccessTokenKeyLabel derives the key OAuth access tokens are signed with:
+	// HMAC-SHA256(AUTH_JWT_SECRET, label) (MCP_ACCESS_TOKEN_KEY_LABEL). Must match the
+	// authorization server. Default DefaultAccessTokenKeyLabel.
+	AccessTokenKeyLabel string
+	// APIKeyPrefix starts every personal MCP API key (MCP_API_KEY_PREFIX). Set it empty to
+	// refuse API keys. Default DefaultAPIKeyPrefix.
+	APIKeyPrefix string
 }
+
+// BrandConfig is the product name shown in emails, .ics files and to MCP clients.
+type BrandConfig struct {
+	// Name (BRAND_NAME): .ics PRODID "-//<Name>//Calendar//EN", email footer
+	// "Sent with <Name> Calendar", MCP server "<Name> Calendar".
+	Name string
+	// PoweredBy (BRAND_POWERED_BY): adds "Powered by <PoweredBy>" to the email footer and the MCP
+	// server description. Set it empty to leave it out.
+	PoweredBy string
+	// URL (BRAND_URL): website shown to MCP clients. Set it empty for none.
+	URL string
+}
+
+// Defaults of the deployment CalDev was built for. Each can be changed with the setting named in
+// its comment.
+const (
+	DefaultBrandName           = "Airsend"                     // BRAND_NAME
+	DefaultBrandPoweredBy      = "Enjoys"                      // BRAND_POWERED_BY
+	DefaultBrandURL            = "https://airsend.in"          // BRAND_URL
+	DefaultAccessTokenKeyLabel = "airsend:mcp:access-token:v1" // MCP_ACCESS_TOKEN_KEY_LABEL
+	DefaultAPIKeyPrefix        = "as_mcp_"                     // MCP_API_KEY_PREFIX
+	// DefaultCORSOrigins are allowed besides CORS_ALLOWED_ORIGINS (CORS_DEFAULT_ORIGINS; set it
+	// empty to allow only CORS_ALLOWED_ORIGINS and the local dev ports).
+	DefaultCORSOrigins = "https://airsend.in,https://calender.airsend.in"
+)
 
 // AirsendConfig is the airsend-api internal route that sends calendar emails of internal
 // Airsend accounts (mail_accounts.account_origin = 'internal').
@@ -274,6 +307,13 @@ func Load() *Config {
 			Enabled:              envBool("MCP_ENABLED", true),
 			AuthorizationServers: envList("MCP_AUTHORIZATION_SERVERS"),
 			IntrospectURL:        envStr("AIRSEND_MCP_INTROSPECT_URL", ""),
+			AccessTokenKeyLabel:  envStr("MCP_ACCESS_TOKEN_KEY_LABEL", DefaultAccessTokenKeyLabel),
+			APIKeyPrefix:         strings.TrimSpace(envOpt("MCP_API_KEY_PREFIX", DefaultAPIKeyPrefix)),
+		},
+		Brand: BrandConfig{
+			Name:      BrandText(envStr("BRAND_NAME", DefaultBrandName), DefaultBrandName),
+			PoweredBy: BrandText(envOpt("BRAND_POWERED_BY", DefaultBrandPoweredBy), ""),
+			URL:       strings.TrimSpace(envOpt("BRAND_URL", DefaultBrandURL)),
 		},
 		Worker: WorkerConfig{
 			Concurrency:     envInt("WORKER_CONCURRENCY", 4),
@@ -348,6 +388,25 @@ func envStr(key, fallback string) string {
 		return v
 	}
 	return fallback
+}
+
+// envOpt is like envStr, but a variable set to an empty value stays empty: that turns the
+// default off.
+func envOpt(key, fallback string) string {
+	if v, ok := os.LookupEnv(key); ok {
+		return v
+	}
+	return fallback
+}
+
+// BrandText trims a brand text and drops what would break an .ics PRODID or a header (line
+// breaks, "//"). Empty gives fallback.
+func BrandText(s, fallback string) string {
+	s = strings.TrimSpace(strings.NewReplacer("\r", "", "\n", "", "//", "/").Replace(s))
+	if s == "" {
+		return fallback
+	}
+	return s
 }
 
 // envList reads a comma-separated list, dropping blank entries and trailing slashes.

@@ -30,8 +30,9 @@ type Identity struct {
 // identityKey holds the Identity in TokenInfo.Extra.
 const identityKey = "caldev.identity"
 
-// APIKeyPrefix starts every personal MCP API key issued by airsend-api.
-const APIKeyPrefix = "as_mcp_"
+// DefaultAPIKeyPrefix starts every personal MCP API key issued by airsend-api (MCP_API_KEY_PREFIX
+// changes it).
+const DefaultAPIKeyPrefix = "as_mcp_"
 
 // KeyInfo is what airsend-api says about an MCP API key.
 type KeyInfo struct {
@@ -61,13 +62,17 @@ type VerifierConfig struct {
 
 	// CheckKey verifies personal API keys (as_mcp_...); nil refuses them.
 	CheckKey KeyChecker
+	// APIKeyPrefix marks a bearer credential as a personal API key (MCP_API_KEY_PREFIX, default
+	// DefaultAPIKeyPrefix). Empty refuses API keys.
+	APIKeyPrefix string
 
 	// resolveUser replaces Auth.ResolveUserFromToken in tests.
 	resolveUser func(context.Context, *auth.Claims) (*auth.ResolvedAuth, error)
 }
 
-// accessTokenKeyLabel must match ACCESS_TOKEN_KEY_LABEL in airsend-api (src/modules/mcp).
-const accessTokenKeyLabel = "airsend:mcp:access-token:v1"
+// DefaultAccessTokenKeyLabel must match ACCESS_TOKEN_KEY_LABEL in airsend-api (src/modules/mcp);
+// MCP_ACCESS_TOKEN_KEY_LABEL changes it.
+const DefaultAccessTokenKeyLabel = "airsend:mcp:access-token:v1"
 
 // AccessTokenKey derives the key MCP access tokens are signed with from the JWT secret every
 // Airsend service shares (AUTH_JWT_SECRET here, JWT_SECRET_TOKEN in airsend-api):
@@ -75,11 +80,17 @@ const accessTokenKeyLabel = "airsend:mcp:access-token:v1"
 // so an access token given to an AI client never verifies as an Airsend login. nil for an empty
 // secret.
 func AccessTokenKey(sharedSecret string) []byte {
-	if sharedSecret == "" {
+	return AccessTokenKeyWithLabel(sharedSecret, DefaultAccessTokenKeyLabel)
+}
+
+// AccessTokenKeyWithLabel is AccessTokenKey with another label (MCP_ACCESS_TOKEN_KEY_LABEL). nil
+// when the secret or the label is empty.
+func AccessTokenKeyWithLabel(sharedSecret, label string) []byte {
+	if sharedSecret == "" || label == "" {
 		return nil
 	}
 	mac := hmac.New(sha256.New, []byte(sharedSecret))
-	mac.Write([]byte(accessTokenKeyLabel))
+	mac.Write([]byte(label))
 	return mac.Sum(nil)
 }
 
@@ -96,7 +107,7 @@ func Verifier(cfg VerifierConfig) mcpauth.TokenVerifier {
 			kind  string
 		)
 		switch {
-		case strings.HasPrefix(token, APIKeyPrefix):
+		case cfg.APIKeyPrefix != "" && strings.HasPrefix(token, cfg.APIKeyPrefix):
 			kind = "api_key"
 			info, err := keys.lookup(ctx, token)
 			if err != nil {

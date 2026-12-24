@@ -138,3 +138,29 @@ func TestBuildInvitationMIMEHeaderInjectionAndEncoding(t *testing.T) {
 		t.Errorf("REPLY email should say a guest replied")
 	}
 }
+
+func TestFooterBrand(t *testing.T) {
+	defer func(n, p string) { brandName, brandPoweredBy = n, p }(brandName, brandPoweredBy)
+	build := func() string {
+		raw, err := BuildInvitationMIME(&InvitationData{
+			SenderEmail: "alice@example.com", RecipientEmail: "bob@example.com",
+			Subject: "Hi", Method: "REQUEST", Summary: "Hi",
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, parts := decodeParts(t, raw)
+		return parts["text/html"]
+	}
+	if h := build(); !strings.Contains(h, "Sent with Airsend Calendar · Powered by Enjoys") {
+		t.Fatalf("default footer missing:\n%s", h)
+	}
+	SetBrand("Acme <Corp>", "")
+	if h := build(); !strings.Contains(h, "Sent with Acme &lt;Corp&gt; Calendar</td>") {
+		t.Fatalf("custom footer missing or not escaped:\n%s", h)
+	}
+	SetBrand("", "Acme Inc.")
+	if h := build(); !strings.Contains(h, "Sent with Acme &lt;Corp&gt; Calendar · Powered by Acme Inc.") {
+		t.Fatalf("empty name must keep the current one:\n%s", h)
+	}
+}

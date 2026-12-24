@@ -146,7 +146,7 @@ func TestUnauthenticatedRequestPointsAtResourceMetadata(t *testing.T) {
 }
 
 func TestResourceMetadata(t *testing.T) {
-	m := ResourceMetadata("https://cal.example", []string{"https://api.example/api"})
+	m := ResourceMetadata("https://cal.example", []string{"https://api.example/api"}, Brand{})
 	if m.Resource != "https://cal.example/mcp" || len(m.AuthorizationServers) != 1 {
 		t.Fatalf("metadata = %+v", m)
 	}
@@ -377,5 +377,23 @@ func TestThroughFiberAdaptor(t *testing.T) {
 	resp.Body.Close()
 	if resp.StatusCode != http.StatusUnauthorized || resp.Header.Get("WWW-Authenticate") == "" {
 		t.Fatalf("unauthenticated through fiber: %d %q", resp.StatusCode, resp.Header.Get("WWW-Authenticate"))
+	}
+}
+
+func TestBrand(t *testing.T) {
+	for _, c := range []struct {
+		in                       Brand
+		title, slug, description string
+	}{
+		{Brand{Name: "Airsend", PoweredBy: "Enjoys"}, "Airsend Calendar", "airsend-calendar", "Airsend Calendar: read and manage your calendar. Powered by Enjoys"},
+		{Brand{}, "Airsend Calendar", "airsend-calendar", "Airsend Calendar: read and manage your calendar."},
+		{Brand{Name: "Acme Corp"}, "Acme Corp Calendar", "acme-corp-calendar", "Acme Corp Calendar: read and manage your calendar."},
+	} {
+		if c.in.Title() != c.title || c.in.slug() != c.slug || c.in.Description() != c.description {
+			t.Errorf("%+v: %q %q %q", c.in, c.in.Title(), c.in.slug(), c.in.Description())
+		}
+	}
+	if m := ResourceMetadata("https://cal.example", nil, Brand{Name: "Acme"}); m.ResourceName != "Acme Calendar" {
+		t.Errorf("resource name = %q", m.ResourceName)
 	}
 }

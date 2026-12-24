@@ -1,6 +1,9 @@
 package config
 
-import "testing"
+import (
+	"os"
+	"testing"
+)
 
 func cfg(secret string) *Config {
 	return &Config{Auth: AuthConfig{JWTSecret: secret, JWTIssuer: "ENJOYS", RequireExp: true}}
@@ -122,6 +125,57 @@ func TestValidateServerSMTP(t *testing.T) {
 		mutate(&c.Mail.SMTP)
 		if fatal, warnings := c.Validate(); len(fatal) != 0 || len(warnings) == 0 {
 			t.Errorf("%s: want a warning only, got fatal=%v warnings=%v", name, fatal, warnings)
+		}
+	}
+}
+
+func TestBrandAndMCPDefaults(t *testing.T) {
+	for _, k := range []string{"BRAND_NAME", "BRAND_POWERED_BY", "BRAND_URL", "MCP_ACCESS_TOKEN_KEY_LABEL", "MCP_API_KEY_PREFIX"} {
+		t.Setenv(k, "x")
+		os.Unsetenv(k) // t.Setenv restores it afterwards
+	}
+	c := Load()
+	if c.Brand != (BrandConfig{Name: "Airsend", PoweredBy: "Enjoys", URL: "https://airsend.in"}) {
+		t.Fatalf("brand = %+v", c.Brand)
+	}
+	if c.MCP.AccessTokenKeyLabel != "airsend:mcp:access-token:v1" || c.MCP.APIKeyPrefix != "as_mcp_" {
+		t.Fatalf("mcp = %q %q", c.MCP.AccessTokenKeyLabel, c.MCP.APIKeyPrefix)
+	}
+}
+
+func TestBrandAndMCPOverrides(t *testing.T) {
+	t.Setenv("BRAND_NAME", " Acme ")
+	t.Setenv("BRAND_POWERED_BY", "Acme Inc.")
+	t.Setenv("BRAND_URL", "https://acme.example")
+	t.Setenv("MCP_ACCESS_TOKEN_KEY_LABEL", "acme:mcp:v1")
+	t.Setenv("MCP_API_KEY_PREFIX", "acme_")
+	c := Load()
+	if c.Brand != (BrandConfig{Name: "Acme", PoweredBy: "Acme Inc.", URL: "https://acme.example"}) {
+		t.Fatalf("brand = %+v", c.Brand)
+	}
+	if c.MCP.AccessTokenKeyLabel != "acme:mcp:v1" || c.MCP.APIKeyPrefix != "acme_" {
+		t.Fatalf("mcp = %q %q", c.MCP.AccessTokenKeyLabel, c.MCP.APIKeyPrefix)
+	}
+
+	// Set but empty: "Powered by", the website and API keys are turned off; the name keeps its default.
+	for _, k := range []string{"BRAND_NAME", "BRAND_POWERED_BY", "BRAND_URL", "MCP_API_KEY_PREFIX"} {
+		t.Setenv(k, "")
+	}
+	c = Load()
+	if c.Brand != (BrandConfig{Name: "Airsend"}) || c.MCP.APIKeyPrefix != "" {
+		t.Fatalf("brand = %+v, prefix = %q", c.Brand, c.MCP.APIKeyPrefix)
+	}
+}
+
+func TestBrandText(t *testing.T) {
+	for in, want := range map[string]string{
+		"":                 "fallback",
+		"  Acme Calendar ": "Acme Calendar",
+		"Evil\r\nX-Header": "EvilX-Header",
+		"A//B":             "A/B",
+	} {
+		if got := BrandText(in, "fallback"); got != want {
+			t.Errorf("BrandText(%q) = %q, want %q", in, got, want)
 		}
 	}
 }

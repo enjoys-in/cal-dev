@@ -454,26 +454,24 @@ func isAllowedOrigin(origin string) bool {
 	}
 
 	allowed := map[string]bool{
-		"http://localhost":            true,
-		"https://localhost":           true,
-		"http://127.0.0.1":            true,
-		"https://127.0.0.1":           true,
-		"http://localhost:3000":       true,
-		"https://localhost:3000":      true,
-		"http://localhost:3001":       true,
-		"https://localhost:3001":      true,
-		"http://localhost:9500":       true,
-		"https://localhost:9500":      true,
-		"http://localhost:9503":       true,
-		"https://localhost:9503":      true,
-		"http://127.0.0.1:3000":       true,
-		"http://127.0.0.1:3001":       true,
-		"http://127.0.0.1:9500":       true,
-		"http://127.0.0.1:9503":       true,
-		"https://airsend.in":          true,
-		"https://calender.airsend.in": true,
+		"http://localhost":       true,
+		"https://localhost":      true,
+		"http://127.0.0.1":       true,
+		"https://127.0.0.1":      true,
+		"http://localhost:3000":  true,
+		"https://localhost:3000": true,
+		"http://localhost:3001":  true,
+		"https://localhost:3001": true,
+		"http://localhost:9500":  true,
+		"https://localhost:9500": true,
+		"http://localhost:9503":  true,
+		"https://localhost:9503": true,
+		"http://127.0.0.1:3000":  true,
+		"http://127.0.0.1:3001":  true,
+		"http://127.0.0.1:9500":  true,
+		"http://127.0.0.1:9503":  true,
 	}
-	if allowed[origin] {
+	if allowed[origin] || defaultOrigins()[origin] {
 		return true
 	}
 
@@ -490,15 +488,30 @@ func isAllowedOrigin(origin string) bool {
 	return customOrigins()[origin]
 }
 
+// defaultOrigins are the deployment's own web apps: CORS_DEFAULT_ORIGINS, or
+// config.DefaultCORSOrigins when it is not set (set it empty to allow none).
+var defaultOrigins = sync.OnceValue(func() map[string]bool {
+	list, ok := os.LookupEnv("CORS_DEFAULT_ORIGINS")
+	if !ok {
+		list = config.DefaultCORSOrigins
+	}
+	return originSet(list)
+})
+
 var customOrigins = sync.OnceValue(func() map[string]bool {
+	return originSet(os.Getenv("CORS_ALLOWED_ORIGINS"))
+})
+
+// originSet parses a comma-separated origin list.
+func originSet(list string) map[string]bool {
 	m := map[string]bool{}
-	for _, o := range strings.Split(os.Getenv("CORS_ALLOWED_ORIGINS"), ",") {
+	for _, o := range strings.Split(list, ",") {
 		if o = strings.TrimSpace(o); o != "" {
 			m[o] = true
 		}
 	}
 	return m
-})
+}
 
 var isDevServer = sync.OnceValue(func() bool {
 	// A server is "dev" only when its public URL is explicitly a local one; unset means the

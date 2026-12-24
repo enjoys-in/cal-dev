@@ -3,6 +3,37 @@
 All notable changes to CalDev. The version lives in one place, `internal/version/version.go`:
 bump it and add an entry here in the same commit.
 
+## 1.2.0 — 2026-12-24
+
+### Added
+- **Per-calendar mail delivery** (`GET`/`PUT /api/calendars/:id/mail-delivery`, migration `013`):
+  `auto` (the calendar's own SMTP server while it works, else airsend-api for Airsend accounts,
+  else the server-wide SMTP server), or only one of `smtp`, `relay`, `system`.
+- **Server-wide SMTP server** (`SMTP_HOST` and the other `SMTP_*` settings) so any account can send
+  invitations, as `"<sender> via <SMTP_FROM_NAME>"` with `Reply-To` set to the sender.
+- Settings for what was fixed to the Airsend deployment. The defaults are unchanged, so existing
+  deployments need no change:
+  - `BRAND_NAME` (`Airsend`), `BRAND_POWERED_BY` (`Enjoys`), `BRAND_URL` (`https://airsend.in`): email
+    footer, `.ics` `PRODID` and MCP server info;
+  - `CORS_DEFAULT_ORIGINS` (`https://airsend.in,https://calender.airsend.in`);
+  - `MCP_ACCESS_TOKEN_KEY_LABEL` (`airsend:mcp:access-token:v1`) and `MCP_API_KEY_PREFIX` (`as_mcp_`).
+- `cmd/token` (`/app/caldev-token` in the image): signs a login JWT for setups where no other service
+  issues tokens.
+- End-to-end test (`go run ./test/e2e`).
+
+### Changed
+- The email footer reads "Sent with Airsend Calendar · Powered by Enjoys" and the MCP server
+  description ends in "Powered by Enjoys".
+- `docker-compose.example.yml` is a complete local setup (PostgreSQL, Valkey, Mailpit, CalDev); it
+  used a placeholder secret the server refuses and loaded only the first migration.
+
+### Fixed
+- Delivered invitation emails stayed `pending`: marking a message `sent` failed.
+- `schema/full_init.sql` lacked the `calendars.mail_delivery` column.
+- `.env.example` listed `REDIS_HOST` / `REDIS_PORT` / `REDIS_PASSWORD` / `REDIS_DB`, which are not
+  read; the setting is `REDIS_URL`.
+- A broken local file link in the Integration Guide.
+
 ## 1.1.0 — 2026-12-19
 
 ### Added

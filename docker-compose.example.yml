@@ -1,8 +1,17 @@
+# Everything in one compose file: PostgreSQL, Valkey, Mailpit (catches every email CalDev sends)
+# and CalDev. For local use and evaluation.
+#
+#   export AUTH_JWT_SECRET=$(openssl rand -hex 32)
+#   docker compose -f docker-compose.example.yml up -d --build
+#
+# CalDev: http://localhost:8443    Mailpit (sent emails): http://localhost:8025
+# Sign in: see "Run everything with Docker Compose" in README.md (caldev-token + onboarding).
+#
+# Any setting from .env.example can be added under caldev.environment. In production put CalDev
+# behind HTTPS, set CALDEV_PUBLIC_URL to that address and point SMTP_* at a real mail server.
 name: enjoys-caldev
+
 services:
-  # ============================================================
-  # PostgreSQL Database
-  # ============================================================
   postgres:
     image: postgres:16-alpine
     container_name: caldev-postgres
@@ -10,38 +19,34 @@ services:
     environment:
       POSTGRES_DB: caldev
       POSTGRES_USER: caldev
-      POSTGRES_PASSWORD: caldev
-    ports:
-      - "5432:5432"
+      POSTGRES_PASSWORD: ${DB_PASSWORD:-caldev}
     volumes:
       - pgdata:/var/lib/postgresql/data
-      - ./migrations/001_init.sql:/docker-entrypoint-initdb.d/001_init.sql
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U caldev"]
+      test: ["CMD-SHELL", "pg_isready -U caldev -d caldev"]
       interval: 5s
       timeout: 5s
-      retries: 5
+      retries: 10
 
-  # ============================================================
-  # Valkey (Redis-compatible — job queue, caching, sync tokens)
-  # ============================================================
   valkey:
     image: valkey/valkey:8-alpine
     container_name: caldev-valkey
     restart: unless-stopped
-    ports:
-      - "6379:6379"
     volumes:
       - valkeydata:/data
     healthcheck:
       test: ["CMD", "valkey-cli", "ping"]
       interval: 5s
       timeout: 5s
-      retries: 5
+      retries: 10
 
-  # ============================================================
-  # CalDAV + JMAP Server
-  # ============================================================
+  mailpit:
+    image: axllent/mailpit:latest
+    container_name: caldev-mailpit
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:8025:8025" # web UI with every email CalDev sent
+
   caldev:
     build:
       context: .
@@ -49,41 +54,39 @@ services:
     container_name: caldev-server
     restart: unless-stopped
     ports:
-      - "8443:8443"
+      - "127.0.0.1:8443:8443"
     environment:
       SERVER_HOST: "0.0.0.0"
       SERVER_PORT: "8443"
-      # PostgreSQL
+      # Links in emails, feeds and the JMAP session.
+      CALDEV_PUBLIC_URL: ${CALDEV_PUBLIC_URL:-http://localhost:8443}
+      # The server creates its schema and runs every migration on start.
       DB_HOST: postgres
       DB_PORT: "5432"
       DB_USER: caldev
-      DB_PASSWORD: caldev
+      DB_PASSWORD: ${DB_PASSWORD:-caldev}
       DB_NAME: caldev
       DB_SCHEMA: caldev
       DB_SSLMODE: disable
-      DB_MAX_OPEN_CONNS: "50"
-      DB_MAX_IDLE_CONNS: "10"
-      # Valkey (Redis-compatible)
-      REDIS_HOST: valkey
-      REDIS_PORT: "6379"
-      # Auth — use same JWT secret & issuer as your mail/other services
-      AUTH_JWT_SECRET: "${AUTH_JWT_SECRET:-test}"
-      AUTH_JWT_ISSUER: "${AUTH_JWT_ISSUER:-test}"
-      AUTH_BASIC_ENABLED: "true"
-      # Worker
+      REDIS_URL: redis://valkey:6379/0
+      # Required: the server refuses to start without a real secret.
+      AUTH_JWT_SECRET: ${AUTH_JWT_SECRET:?set AUTH_JWT_SECRET, e.g. export AUTH_JWT_SECRET=$(openssl rand -hex 32)}
+      AUTH_JWT_ISSUER: ${AUTH_JWT_ISSUER:-caldev}
+      # Every calendar email goes to Mailpit.
+      SMTP_HOST: mailpit
+      SMTP_PORT: "1025"
+      SMTP_ENCRYPTION: none
+      SMTP_FROM_EMAIL: ${SMTP_FROM_EMAIL:-calendar@example.com}
+      SMTP_FROM_NAME: ${SMTP_FROM_NAME:-Calendar}
       WORKER_CONCURRENCY: "4"
-      WORKER_QUEUE_PREFIX: "caldev:jobs"
-      WORKER_RETRY_MAX: "3"
-      # Server
-      TLS_ENABLED: "false"
     depends_on:
       postgres:
         condition: service_healthy
       valkey:
         condition: service_healthy
+      mailpit:
+        condition: service_started
 
 volumes:
   pgdata:
-    driver: local
   valkeydata:
-    driver: local
