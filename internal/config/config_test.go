@@ -209,9 +209,14 @@ func TestMode(t *testing.T) {
 		t.Fatalf("fatal=%v warnings=%v", fatal, warnings)
 	}
 
-	c.Mode = "cloud"
+	// another driver's name passes here (cmd/server refuses one no driver has); a malformed one not
+	c.Mode = "acme-mail"
+	if fatal, _ := c.Validate(); len(fatal) != 0 {
+		t.Fatalf("a driver name must be accepted: %v", fatal)
+	}
+	c.Mode = "acme mail!"
 	if fatal, _ := c.Validate(); len(fatal) == 0 {
-		t.Fatal("an unknown mode must be fatal")
+		t.Fatal("a malformed mode must be fatal")
 	}
 }
 

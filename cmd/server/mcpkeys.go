@@ -39,21 +39,6 @@ func registerMCPKeyRoutes(group fiber.Router, db mcpKeyStore) {
 	group.Delete("/:id", revokeMCPKeyHandler(db))
 }
 
-// localMCPKeyChecker checks as_mcp_ keys against CalDev's database (standalone mode).
-func localMCPKeyChecker(db mcpKeyStore) mcpserver.KeyChecker {
-	return func(ctx context.Context, key string) (mcpserver.KeyInfo, error) {
-		k, email, err := db.LookupMCPKey(ctx, key)
-		if err != nil || k == nil {
-			return mcpserver.KeyInfo{}, err // nil, nil: unknown, revoked or expired → inactive
-		}
-		info := mcpserver.KeyInfo{Active: true, Email: email, Scope: "calendar"}
-		if k.ExpiresAt != nil {
-			info.Exp = *k.ExpiresAt
-		}
-		return info, nil
-	}
-}
-
 func mcpKeyUser(c *fiber.Ctx) int {
 	userID, _ := c.Locals("user_id").(int)
 	return userID

@@ -13,11 +13,11 @@ import (
 
 	"github.com/joho/godotenv"
 
-	"github.com/enjoys-in/cal-dev/internal/airsend"
 	"github.com/enjoys-in/cal-dev/internal/auth"
 	"github.com/enjoys-in/cal-dev/internal/availability"
 	"github.com/enjoys-in/cal-dev/internal/caldav"
 	"github.com/enjoys-in/cal-dev/internal/config"
+	"github.com/enjoys-in/cal-dev/internal/driver"
 	"github.com/enjoys-in/cal-dev/internal/feeds"
 	"github.com/enjoys-in/cal-dev/internal/ics"
 	"github.com/enjoys-in/cal-dev/internal/jmap"
@@ -68,12 +68,20 @@ func main() {
 	}
 	defer db.Close()
 	log.Println("Connected to PostgreSQL")
-	db.SetStandalone(cfg.Standalone())
-	if cfg.Standalone() {
-		log.Printf("Mode: standalone (CalDev accounts only; Airsend is not used; MCP API keys from /api/mcp-keys)")
-	} else {
-		log.Printf("Mode: airsend (Airsend mailboxes, airsend-api mail route and MCP API keys)")
+	// The driver connects CalDev to the system its users come from (CALDEV_MODE): accounts, mail
+	// relay and MCP API keys. See internal/driver.
+	drv, err := driver.Open(cfg.Mode, driver.Deps{
+		Config:   cfg,
+		DB:       db.DB(),
+		Keys:     db,
+		Resource: cfg.Server.PublicURL() + mcpserver.Path,
+	})
+	if err != nil {
+		log.Fatalf("%v", err)
 	}
+	db.SetDirectory(drv.Directory())
+	log.Printf("Mode: %s (accounts from a host directory: %v, mail relay: %v, MCP API keys: %s)",
+		drv.Name(), drv.Directory() != nil, drv.MailRelay() != nil, describeKeys(drv.MCPKeys()))
 
 	// CalDev lives in its own schema (DB_SCHEMA, default caldev). Before anything else, move
 	// CalDev objects an older version left in public into it (data kept, nothing dropped), so the
@@ -131,13 +139,7 @@ func main() {
 	authSvc := auth.NewService(db, &cfg.Auth)
 	schedulingSvc := scheduling.NewService(db, jobQueue)
 	schedulingSvc.SetSecrets(cfg.Auth.JWTSecret, cfg.Server.PublicURL())
-	airsendClient := airsend.New(cfg.Airsend.InternalURL, cfg.Airsend.Token, cfg.Airsend.Secret, cfg.Airsend.Timeout)
-	if c := airsendClient; c != nil {
-		schedulingSvc.SetAirsendClient(c)
-		log.Printf("Calendar emails of internal accounts go to airsend-api (%s)", cfg.Airsend.InternalURL)
-	} else if !cfg.Standalone() {
-		log.Printf("WARNING: AIRSEND_INTERNAL_URL is not set (check that docker-compose passes it): invitation emails of Airsend accounts cannot be sent; only calendars with their own SMTP can send")
-	}
+	schedulingSvc.SetMailRelay(drv.MailRelay())
 	if s := cfg.Mail.SMTP; s.Enabled() {
 		schedulingSvc.SetServerSMTP(&smtp.Config{
 			Host: s.Host, Port: s.Port, Username: s.Username, Password: s.Password,
@@ -399,30 +401,14 @@ func main() {
 			Resource:       baseURL + mcpserver.Path,
 			Scope:          "calendar",
 		}
-		// Personal MCP API keys (as_mcp_...) are checked with airsend-api over the signed internal channel.
-		introspectURL := cfg.MCP.IntrospectURL
-		if introspectURL == "" {
-			introspectURL = airsend.IntrospectURL(cfg.Airsend.InternalURL)
-		}
-		if cfg.Standalone() {
-			// Standalone: keys are created with /api/mcp-keys and checked in CalDev's database, every
-			// time (no cache), so a revoked key stops at once.
-			verifierCfg.CheckKey = localMCPKeyChecker(db)
-			verifierCfg.NoKeyCache = true
-			mcpKeyGroup := app.Group("/api/mcp-keys", middleware.JMAPAuth(authSvc, db))
-			registerMCPKeyRoutes(mcpKeyGroup, db)
-		} else if airsendClient != nil && introspectURL != "" {
-			resource := verifierCfg.Resource
-			verifierCfg.CheckKey = func(ctx context.Context, key string) (mcpserver.KeyInfo, error) {
-				k, err := airsendClient.IntrospectMCPKey(ctx, introspectURL, key, resource)
-				if err != nil {
-					return mcpserver.KeyInfo{}, err
-				}
-				info := mcpserver.KeyInfo{Active: k.Active, Email: k.Email, Scope: k.Scope}
-				if k.Exp > 0 {
-					info.Exp = time.Unix(k.Exp, 0)
-				}
-				return info, nil
+		// Personal MCP API keys (as_mcp_...) are checked by the driver: airsend-api (cached
+		// briefly) or CalDev's own table (every time, so a revoked key stops at once).
+		if keys := drv.MCPKeys(); keys != nil && keys.Check != nil {
+			verifierCfg.CheckKey = keys.Check
+			verifierCfg.NoKeyCache = !keys.Cache
+			if keys.Issue {
+				mcpKeyGroup := app.Group("/api/mcp-keys", middleware.JMAPAuth(authSvc, db))
+				registerMCPKeyRoutes(mcpKeyGroup, db)
 			}
 		}
 		mcpBrand := mcpserver.Brand{Name: cfg.Brand.Name, PoweredBy: cfg.Brand.PoweredBy, URL: cfg.Brand.URL}

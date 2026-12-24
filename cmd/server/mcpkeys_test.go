@@ -12,6 +12,8 @@ import (
 	"github.com/enjoys-in/cal-dev/internal/models"
 	"github.com/gofiber/fiber/v2"
 	"github.com/google/uuid"
+
+	"github.com/enjoys-in/cal-dev/internal/driver/standalone"
 )
 
 // fakeMCPKeys is an in-memory mcpKeyStore.
@@ -140,11 +142,11 @@ func TestMCPKeyRoutes(t *testing.T) {
 	}
 }
 
-func TestLocalMCPKeyChecker(t *testing.T) {
+func TestStandaloneCheckKey(t *testing.T) {
 	db := &fakeMCPKeys{}
 	exp := time.Now().Add(time.Hour)
 	key, _, _ := db.CreateMCPKey(context.Background(), 7, "as_mcp_", "x", &exp)
-	check := localMCPKeyChecker(db)
+	check := standalone.CheckKey(db)
 
 	info, err := check(context.Background(), key)
 	if err != nil || !info.Active || info.Email != "user@example.com" || info.Scope != "calendar" || !info.Exp.Equal(exp) {

@@ -13,6 +13,10 @@ bump it and add an entry here in the same commit.
 - **Standalone MCP API keys** (`GET`/`POST /api/mcp-keys`, `DELETE /api/mcp-keys/:id`, migration
   `014`): users create `as_mcp_` keys for Claude Code, Cursor and scripts. They are stored hashed in
   `caldev.mcp_keys` and checked in CalDev's database without a cache. Only served in standalone mode.
+- **Drivers** (`internal/driver`, [docs/DRIVERS.md](docs/DRIVERS.md)): what depends on the host
+  system (account directory, mail relay, MCP key check) is behind one interface, and
+  `CALDEV_MODE` names the driver: `airsend` and `standalone` are built in, and another system can be
+  connected with its own driver package. Behaviour of both modes is unchanged.
 
 ### Changed
 - `MCP_AUTHORIZATION_SERVERS` defaults to `https://api.airsend.in` in airsend mode (none in

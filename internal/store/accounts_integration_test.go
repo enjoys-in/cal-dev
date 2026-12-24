@@ -23,6 +23,8 @@ import (
 	"time"
 
 	"github.com/enjoys-in/cal-dev/internal/config"
+
+	airsenddrv "github.com/enjoys-in/cal-dev/internal/driver/airsend"
 )
 
 const airsendFixture = `
@@ -113,6 +115,7 @@ func TestCaldevSchemaAndAccounts(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer s.Close()
+	s.SetDirectory(airsenddrv.NewDirectory(s.db)) // the default mode
 
 	for i := 0; i < 2; i++ { // twice: must be a no-op the second time
 		if err := s.PrepareSchema(cfg.SchemaName()); err != nil {
@@ -305,6 +308,7 @@ func TestFullInitThenServerStartup(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
+		s.SetDirectory(airsenddrv.NewDirectory(s.db))
 		return s, plain, func() {
 			s.Close()
 			plain.Close()

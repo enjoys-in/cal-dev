@@ -61,6 +61,7 @@ Comprehensive guides for development, architecture, and client/service integrati
 |---|---|
 | [**Architecture Specification**](docs/ARCHITECTURE.md) | In-depth topology, database schemas, recurrence engine, reminder daemon, and attendee fan-out. |
 | [**Integration Guide**](docs/INTEGRATION_GUIDE.md) | How to integrate CalDev with web apps, external mail relays, push workers, and CalDAV clients. |
+| [**Drivers**](docs/DRIVERS.md) | What `CALDEV_MODE` (airsend, standalone) changes and how to connect CalDev to your own system with a driver. |
 | [**Full API Reference**](docs/API_REFERENCE.md) | Complete endpoint specifications, data models, app passwords, subscriptions, and error codes. |
 | [**UI Integration Guide**](docs/UI_GUIDE.md) | Complete frontend manual: sign-in, JMAP calls, recurrence overrides, free/busy, and SSE stream. |
 | [**API Guide**](API_GUIDE.txt) | Detailed reference for REST, JMAP, and WebDAV routes and payloads. |
@@ -95,6 +96,7 @@ cal-dev/
 ├── docs/
 │   ├── API_REFERENCE.md         # Complete endpoint specifications, models & payloads
 │   ├── ARCHITECTURE.md          # Complete architectural specification & schemas
+│   ├── DRIVERS.md               # Drivers: what CALDEV_MODE changes, writing your own
 │   ├── INTEGRATION_GUIDE.md     # Client and service integration manual
 │   └── UI_GUIDE.md              # Frontend UI integration guide
 ├── internal/
@@ -102,6 +104,7 @@ cal-dev/
 │   ├── availability/            # Team availability & free/busy calculations
 │   ├── caldav/handler.go        # All WebDAV/CalDAV method handlers
 │   ├── config/config.go         # Environment-based configuration
+│   ├── driver/                  # Host system drivers (CALDEV_MODE): airsend, standalone
 │   ├── feeds/handler.go         # ICS feed endpoints for Outlook/Google/Apple
 │   ├── ics/ics.go               # RFC 5545 ICS parser & generator
 │   ├── jmap/handler.go          # JMAP session + API handlers
@@ -238,7 +241,7 @@ All configuration via environment variables. See `.env.example` for the full lis
 
 | Variable | Default | Description |
 |---|---|---|
-| `CALDEV_MODE` | `airsend` | `airsend`: runs with Airsend (mail accounts, mail relay, `as_mcp_` keys checked by airsend-api). `standalone`: uses only CalDev's own tables and never calls Airsend; users create `as_mcp_` keys at `/api/mcp-keys`, checked in CalDev's database |
+| `CALDEV_MODE` | `airsend` | `airsend`: runs with Airsend (mail accounts, mail relay, `as_mcp_` keys checked by airsend-api). `standalone`: uses only CalDev's own tables and never calls Airsend; users create `as_mcp_` keys at `/api/mcp-keys`, checked in CalDev's database. Another value names your own driver: see [Drivers](docs/DRIVERS.md) |
 | `SERVER_PORT` | `8443` | HTTP listen port |
 | `DB_HOST` | `localhost` | PostgreSQL host |
 | `DB_SCHEMA` | `caldev` | CalDev's own schema, first on `search_path` (then `public`). On start, CalDev objects an older version left in `public` are moved into it (`ALTER … SET SCHEMA`: data kept, nothing dropped) |

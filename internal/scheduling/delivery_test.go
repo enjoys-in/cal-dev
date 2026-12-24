@@ -137,10 +137,11 @@ func TestMailDeliveryOptions(t *testing.T) {
 	}
 
 	// Relay, server SMTP and a saved calendar SMTP server.
-	svc.airsend = airsend.New("https://relay.invalid/mail", "token", "secret", time.Second)
-	if svc.airsend == nil {
+	relay := airsend.New("https://relay.invalid/mail", "token", "secret", time.Second)
+	if relay == nil {
 		t.Fatal("airsend.New returned nil for a complete config")
 	}
+	svc.SetMailRelay(relay)
 	svc.SetServerSMTP(&smtp.Config{Host: "smtp.example.com", FromEmail: "calendar@example.com"})
 	svc.SetRelayLabel("Company mail")
 	cal.ByoSmtpStatus, cal.ByoSmtpFrom = "failing", "me@corp.test"

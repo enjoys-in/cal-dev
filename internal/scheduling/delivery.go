@@ -122,7 +122,7 @@ func chooseRoute(in deliveryInput) (route, reason string, err error) {
 func (svc *Service) deliver(ctx context.Context, job *jobs.Job, msg *models.SchedulingMessage, event *models.Event) error {
 	in := deliveryInput{
 		Mode:     models.MailDeliveryAuto,
-		RelayOn:  svc.airsend != nil,
+		RelayOn:  svc.relay != nil,
 		SystemOn: svc.serverSMTP != nil,
 		SenderLinked: func() (bool, error) {
 			return svc.isInternalSender(ctx, msg)
@@ -169,7 +169,7 @@ func (svc *Service) deliver(ctx context.Context, job *jobs.Job, msg *models.Sche
 		return nil
 
 	case models.MailDeliveryRelay:
-		return svc.sendViaAirsend(ctx, job, msg, event)
+		return svc.sendViaRelay(ctx, job, msg, event)
 
 	case models.MailDeliverySystem:
 		if err := svc.sendViaServerSMTP(ctx, msg, event); err != nil {
@@ -269,7 +269,7 @@ func (svc *Service) SenderLinkedFunc(ctx context.Context, accountID int) func() 
 	)
 	return func() (bool, error) {
 		once.Do(func() {
-			if svc.airsend == nil {
+			if svc.relay == nil {
 				return
 			}
 			linked, err = svc.isInternalSender(ctx, &models.SchedulingMessage{TenantID: accountID, SenderID: accountID})
@@ -284,7 +284,7 @@ func (svc *Service) CalendarRoute(cal *models.Calendar, senderLinked func() (boo
 	return chooseRoute(deliveryInput{
 		Mode:         cal.MailDelivery,
 		SMTPStatus:   cal.ByoSmtpStatus,
-		RelayOn:      svc.airsend != nil,
+		RelayOn:      svc.relay != nil,
 		SystemOn:     svc.serverSMTP != nil,
 		SenderLinked: senderLinked,
 	})
@@ -319,7 +319,7 @@ func (svc *Service) MailDelivery(cal *models.Calendar, senderLinked func() (bool
 		Options: []MailDeliveryOption{
 			{Mode: models.MailDeliveryAuto, Label: "Automatic", Available: true},
 			smtpOpt,
-			{Mode: models.MailDeliveryRelay, Label: svc.relayName(), Available: svc.airsend != nil && linked},
+			{Mode: models.MailDeliveryRelay, Label: svc.relayName(), Available: svc.relay != nil && linked},
 			systemOpt,
 		},
 	}, nil
