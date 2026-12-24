@@ -173,7 +173,8 @@ func TestStarterContact(t *testing.T) {
 	s := newSyncTestStore(t)
 	ctx := context.Background()
 	mustExec(t, s.db, `INSERT INTO mail_accounts (id, email, name, status) VALUES (61, 'cy@contacts.test', 'Cy', 'ACTIVE'), (62, 'di@contacts.test', 'Di', 'ACTIVE')`)
-	s.SetStarterContact(vcard.Starter{Name: "Mulayam Singh", Email: "mullayam06@outlook.com", Organization: "Enjoys", URL: "https://enjoys.in"})
+	s.SetStarterContact(vcard.Starter{Name: "Mulayam Singh", Email: "mullayam06@outlook.com", Organization: "Enjoys", URL: "https://enjoys.in",
+		Phone: "+91 93063 73743", Title: "Software Engineer", Note: "enjoys.in"})
 
 	book, err := s.EnsureDefaultAddressBook(ctx, 61, 61)
 	if err != nil {
@@ -185,7 +186,8 @@ func TestStarterContact(t *testing.T) {
 	}
 	c := list[0]
 	if c.FullName != "Mulayam Singh" || c.Organization != "Enjoys" || len(c.Emails) != 1 || c.Emails[0] != "mullayam06@outlook.com" ||
-		c.ResourceName != c.ID || c.UID != "urn:uuid:"+c.ID || !strings.Contains(c.RawVCard, "URL:https://enjoys.in") {
+		c.ResourceName != c.ID || c.UID != "urn:uuid:"+c.ID || !strings.Contains(c.RawVCard, "URL:https://enjoys.in") ||
+		len(c.Phones) != 1 || c.Phones[0] != "+91 93063 73743" || !strings.Contains(c.RawVCard, "TITLE:Software Engineer") || !strings.Contains(c.RawVCard, "NOTE:enjoys.in") {
 		t.Fatalf("starter = %+v\n%s", c, c.RawVCard)
 	}
 	// The returned book carries the tokens renewed by the contact's change-log row.

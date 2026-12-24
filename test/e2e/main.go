@@ -947,7 +947,7 @@ func main() {
 	tm := regexp.MustCompile(`<D:sync-token>([^<]+)</D:sync-token>`).FindStringSubmatch(body)
 	check("the address book has a sync token with the public URL", code == 207 && len(tm) == 2 && strings.HasPrefix(tm[1], base+"/sync/"), code, " ", trim(body))
 	code, _, body = dav("REPORT", bookHref, `<?xml version="1.0"?><CR:addressbook-query xmlns:D="DAV:" xmlns:CR="urn:ietf:params:xml:ns:carddav"><D:prop><CR:address-data/></D:prop><CR:filter><CR:prop-filter name="EMAIL"><CR:text-match match-type="equals">mullayam06@outlook.com</CR:text-match></CR:prop-filter></CR:filter></CR:addressbook-query>`, map[string]string{"Depth": "1"})
-	check("a new address book starts with the default contact (Mulayam Singh, Enjoys)", code == 207 && strings.Contains(body, "FN:Mulayam Singh") && strings.Contains(body, "https://enjoys.in"), code, " ", trim(body))
+	check("a new address book starts with the default contact (Mulayam Singh, Software Engineer, Enjoys)", code == 207 && strings.Contains(body, "FN:Mulayam Singh") && strings.Contains(body, "https://enjoys.in") && strings.Contains(body, "+91 93063 73743") && strings.Contains(body, "TITLE:Software Engineer"), code, " ", trim(body))
 	syncToken := ""
 	if len(tm) == 2 {
 		syncToken = tm[1]

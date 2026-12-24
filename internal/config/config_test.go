@@ -250,12 +250,14 @@ func TestMCPAuthorizationServersDefault(t *testing.T) {
 }
 
 func TestDefaultContact(t *testing.T) {
-	keys := []string{"DEFAULT_CONTACT_NAME", "DEFAULT_CONTACT_EMAIL", "DEFAULT_CONTACT_ORG", "DEFAULT_CONTACT_URL"}
+	keys := []string{"DEFAULT_CONTACT_NAME", "DEFAULT_CONTACT_EMAIL", "DEFAULT_CONTACT_ORG", "DEFAULT_CONTACT_URL",
+		"DEFAULT_CONTACT_PHONE", "DEFAULT_CONTACT_TITLE", "DEFAULT_CONTACT_NOTE"}
 	for _, k := range keys {
 		t.Setenv(k, "x")
 		os.Unsetenv(k)
 	}
-	want := DefaultContactConfig{Name: "Mulayam Singh", Email: "mullayam06@outlook.com", Organization: "Enjoys", URL: "https://enjoys.in"}
+	want := DefaultContactConfig{Name: "Mulayam Singh", Email: "mullayam06@outlook.com", Organization: "Enjoys", URL: "https://enjoys.in",
+		Phone: "+91 93063 73743", Title: "Software Engineer", Note: "enjoys.in"}
 	if c := Load(); c.DefaultContact != want {
 		t.Fatalf("default contact = %+v", c.DefaultContact)
 	}

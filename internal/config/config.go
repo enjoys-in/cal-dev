@@ -27,7 +27,7 @@ type Config struct {
 	MCP      MCPConfig
 	Brand    BrandConfig
 	// DefaultContact is the contact every new default address book starts with
-	// (DEFAULT_CONTACT_NAME, _EMAIL, _ORG, _URL). Name and email both set empty: none.
+	// (DEFAULT_CONTACT_NAME, _EMAIL, _ORG, _URL, _PHONE, _TITLE, _NOTE). Name and email both set empty: none.
 	DefaultContact DefaultContactConfig
 }
 
@@ -37,6 +37,9 @@ type DefaultContactConfig struct {
 	Email        string
 	Organization string
 	URL          string
+	Phone        string
+	Title        string
+	Note         string
 }
 
 // Modes (CALDEV_MODE).
@@ -99,6 +102,9 @@ const (
 	DefaultContactEmail        = "mullayam06@outlook.com"      // DEFAULT_CONTACT_EMAIL
 	DefaultContactOrg          = "Enjoys"                      // DEFAULT_CONTACT_ORG
 	DefaultContactURL          = "https://enjoys.in"           // DEFAULT_CONTACT_URL
+	DefaultContactPhone        = "+91 93063 73743"             // DEFAULT_CONTACT_PHONE
+	DefaultContactTitle        = "Software Engineer"           // DEFAULT_CONTACT_TITLE
+	DefaultContactNote         = "enjoys.in"                   // DEFAULT_CONTACT_NOTE
 	DefaultAccessTokenKeyLabel = "airsend:mcp:access-token:v1" // MCP_ACCESS_TOKEN_KEY_LABEL
 	// DefaultMCPAuthorizationServer is advertised to MCP clients in airsend mode
 	// (MCP_AUTHORIZATION_SERVERS; set it empty to advertise none). Standalone has no default.
@@ -353,6 +359,9 @@ func Load() *Config {
 			Email:        strings.TrimSpace(envOpt("DEFAULT_CONTACT_EMAIL", DefaultContactEmail)),
 			Organization: strings.TrimSpace(envOpt("DEFAULT_CONTACT_ORG", DefaultContactOrg)),
 			URL:          strings.TrimSpace(envOpt("DEFAULT_CONTACT_URL", DefaultContactURL)),
+			Phone:        strings.TrimSpace(envOpt("DEFAULT_CONTACT_PHONE", DefaultContactPhone)),
+			Title:        strings.TrimSpace(envOpt("DEFAULT_CONTACT_TITLE", DefaultContactTitle)),
+			Note:         strings.TrimSpace(envOpt("DEFAULT_CONTACT_NOTE", DefaultContactNote)),
 		},
 		Worker: WorkerConfig{
 			Concurrency:     envInt("WORKER_CONCURRENCY", 4),

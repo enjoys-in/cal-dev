@@ -69,7 +69,7 @@ func TestStarterCard(t *testing.T) {
 		t.Fatal("Enabled")
 	}
 	raw, err := StarterCard(Starter{Name: "Mulayam Singh", Email: "mullayam06@outlook.com", Organization: "Enjoys",
-		URL: "https://enjoys.in"}, "urn:uuid:1")
+		URL: "https://enjoys.in", Phone: "+91 93063 73743", Title: "Software Engineer", Note: "enjoys.in"}, "urn:uuid:1")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -86,5 +86,11 @@ func TestStarterCard(t *testing.T) {
 	}
 	if card.Value("URL") != "https://enjoys.in" {
 		t.Fatalf("URL = %q", card.Value("URL"))
+	}
+	if len(info.Phones) != 1 || info.Phones[0] != "+91 93063 73743" || card.Value("TITLE") != "Software Engineer" || card.Value("NOTE") != "enjoys.in" {
+		t.Fatalf("phone/title/note: %v %q %q\n%s", info.Phones, card.Value("TITLE"), card.Value("NOTE"), raw)
+	}
+	if tel := card.Get("TEL"); tel == nil || tel.Params.Get("TYPE") != "cell" {
+		t.Fatalf("TEL = %+v", tel)
 	}
 }

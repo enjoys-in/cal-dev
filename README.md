@@ -287,6 +287,9 @@ All configuration via environment variables. See `.env.example` for the full lis
 | `DEFAULT_CONTACT_EMAIL` | `mullayam06@outlook.com` | Its email |
 | `DEFAULT_CONTACT_ORG` | `Enjoys` | Its organization. Empty value: none |
 | `DEFAULT_CONTACT_URL` | `https://enjoys.in` | Its website. Empty value: none |
+| `DEFAULT_CONTACT_PHONE` | `+91 93063 73743` | Its mobile number. Empty value: none |
+| `DEFAULT_CONTACT_TITLE` | `Software Engineer` | Its job title. Empty value: none |
+| `DEFAULT_CONTACT_NOTE` | `enjoys.in` | Its note. Empty value: none |
 | `AUTH_BASIC_ENABLED` | `true` | Enable Basic Auth (email + app password); `false` makes `/dav` and `/feeds` refuse Basic credentials |
 | `WORKER_CONCURRENCY` | `4` | Background job worker threads (values below 1 become 1) |
 | `WORKER_RETRY_MAX` | `3` | Max retry attempts for failed jobs |

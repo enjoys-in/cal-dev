@@ -19,9 +19,10 @@ bump it and add an entry here in the same commit.
     byte for byte; a JMAP change rewrites only the vCard properties it touches.
   - Contacts deleted along with their address book are still reported destroyed by
     `ContactCard/changes`.
-  - Every new default address book starts with one contact: Mulayam Singh
-    (mullayam06@outlook.com, Enjoys, https://enjoys.in). Change it with `DEFAULT_CONTACT_NAME`,
-    `_EMAIL`, `_ORG` and `_URL`; set name and email empty for none.
+  - Every new default address book starts with one contact: Mulayam Singh, Software Engineer at
+    Enjoys (mullayam06@outlook.com, +91 93063 73743, https://enjoys.in, note "enjoys.in"). Change it
+    with `DEFAULT_CONTACT_NAME`, `_EMAIL`, `_PHONE`, `_ORG`, `_TITLE`, `_URL` and `_NOTE`; set name and
+    email empty for none.
 
 ### Changed
 - The MCP server describes itself as "<Brand> Calendar: read and manage your calendar and contacts."

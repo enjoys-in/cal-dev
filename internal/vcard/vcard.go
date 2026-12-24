@@ -117,6 +117,9 @@ type Starter struct {
 	Email        string
 	Organization string
 	URL          string
+	Phone        string
+	Title        string // job title
+	Note         string
 }
 
 // Enabled reports whether there is a starter contact to add.
@@ -152,6 +155,15 @@ func StarterCard(s Starter, uid string) ([]byte, error) {
 	}
 	if url != "" {
 		card.SetValue(govcard.FieldURL, url)
+	}
+	if phone := clean(s.Phone); phone != "" {
+		card.Add(govcard.FieldTelephone, &govcard.Field{Value: phone, Params: govcard.Params{govcard.ParamType: {"cell"}}})
+	}
+	if title := clean(s.Title); title != "" {
+		card.SetValue(govcard.FieldTitle, title)
+	}
+	if note := clean(s.Note); note != "" {
+		card.SetValue(govcard.FieldNote, note)
 	}
 	return Encode(card)
 }
