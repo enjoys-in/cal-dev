@@ -15,6 +15,8 @@ bump it and add an entry here in the same commit.
 - `AUTH_JWT_SECRET` has no built-in default any more and must be at least 32 bytes; a short or
   placeholder value refuses to start (bypass only with `ALLOW_INSECURE_DEFAULTS=true`), an empty
   one always does.
+- `docker-compose.yml`: Valkey now requires `REDIS_PASSWORD` (from `.env`; compose refuses to
+  start without it) and CalDev's `REDIS_URL` carries it. Valkey stays on `127.0.0.1:6382`.
 
 ## 1.4.0 — 2026-12-24
 

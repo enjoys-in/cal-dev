@@ -15,11 +15,15 @@ services:
     networks:
       - caldev_net
     ports:
-      - "127.0.0.1:6382:6379" # host-local only: Valkey has no password, and published ports bypass ufw
+      - "127.0.0.1:6382:6379" # host-local only: published ports bypass ufw
+    # REDIS_PASSWORD comes from .env (compose interpolation); hex keeps it URL-safe for REDIS_URL.
+    environment:
+      REDIS_PASSWORD: ${REDIS_PASSWORD:?set REDIS_PASSWORD in .env, e.g. openssl rand -hex 32}
+    command: ["sh", "-c", 'exec valkey-server --requirepass "$$REDIS_PASSWORD"']
     volumes:
       - valkeydata:/data
     healthcheck:
-      test: ["CMD", "valkey-cli", "ping"]
+      test: ["CMD-SHELL", 'valkey-cli --no-auth-warning -a "$$REDIS_PASSWORD" ping | grep -q PONG']
       interval: 5s
       timeout: 5s
       retries: 5
@@ -50,7 +54,7 @@ services:
     environment:
       SERVER_HOST: "0.0.0.0"
       SERVER_PORT: "8443"                  # matches the port mapping above
-      REDIS_URL: "redis://valkey:6379/0"   # the valkey service on caldev_net
+      REDIS_URL: "redis://:${REDIS_PASSWORD:?set REDIS_PASSWORD in .env}@valkey:6379/0" # the valkey service on caldev_net
     depends_on:
       valkey:
         condition: service_healthy

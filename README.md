@@ -180,12 +180,14 @@ cp .env.example .env
 # Put the shared JWT secret in .env (compose refuses to start without it; never hard-code it in
 # docker-compose.yml — it is shared with the mail services)
 echo 'AUTH_JWT_SECRET=your-shared-secret' >> .env
+# Valkey's password (CalDev's REDIS_URL is built from it)
+echo "REDIS_PASSWORD=$(openssl rand -hex 32)" >> .env
 
 # Start everything
 docker compose up --build -d
 ```
 
-Valkey is published on `127.0.0.1:6382` only: it has no password, and Docker's published ports bypass host firewalls such as ufw.
+Valkey requires `REDIS_PASSWORD` from `.env` (compose refuses to start without it; use a hex value such as `openssl rand -hex 32` so it can sit in the `REDIS_URL` compose builds for CalDev). It is published on `127.0.0.1:6382` only, because Docker's published ports bypass host firewalls such as ufw; from the host use `redis://:$REDIS_PASSWORD@127.0.0.1:6382/0`.
 
 ### 3. Run everything with Docker Compose (PostgreSQL, Valkey, Mailpit, CalDev)
 
