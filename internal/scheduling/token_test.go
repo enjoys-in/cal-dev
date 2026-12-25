@@ -61,3 +61,21 @@ func TestRSVPTokenSeparatorInFields(t *testing.T) {
 		t.Fatal("Expected error for wrong secret, but got nil")
 	}
 }
+
+func TestRSVPTokenSecretRotation(t *testing.T) {
+	token := GenerateRSVPToken(10, "event-uid-99", "attendee@example.com", "old-secret", time.Hour)
+	if _, err := ParseRSVPToken(token, "new-secret", "", "old-secret"); err != nil {
+		t.Fatalf("link signed with the previous secret rejected: %v", err)
+	}
+	if _, err := ParseRSVPToken(token, "new-secret"); err == nil {
+		t.Fatal("link accepted without its secret")
+	}
+	if _, err := ParseRSVPToken(token); err == nil {
+		t.Fatal("link accepted with no secret at all")
+	}
+	svc := &Service{jwtSecret: "new-secret"}
+	svc.SetPreviousSecrets([]string{"old-secret"})
+	if _, err := ParseRSVPToken(token, svc.rsvpSecrets()...); err != nil {
+		t.Fatalf("service does not carry previous secrets: %v", err)
+	}
+}

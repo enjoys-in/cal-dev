@@ -64,6 +64,7 @@ func main() {
 		}
 	}
 	log.Printf("Starting CalDev %s (CalDAV+JMAP+MCP) on %s", version.Version, cfg.Server.Addr())
+	log.Printf("Auth: AUTH_JWT_SECRET primary + %d previous secret(s) accepted for verification", len(cfg.Auth.PreviousJWTSecrets()))
 
 	// Connect to database
 	db, err := store.New(&cfg.Database)
@@ -147,6 +148,7 @@ func main() {
 	authSvc := auth.NewService(db, &cfg.Auth)
 	schedulingSvc := scheduling.NewService(db, jobQueue)
 	schedulingSvc.SetSecrets(cfg.Auth.JWTSecret, cfg.Server.PublicURL())
+	schedulingSvc.SetPreviousSecrets(cfg.Auth.PreviousJWTSecrets())
 	schedulingSvc.SetMailRelay(drv.MailRelay())
 	if s := cfg.Mail.SMTP; s.Enabled() {
 		schedulingSvc.SetServerSMTP(&smtp.Config{
@@ -331,7 +333,7 @@ func main() {
 	calShareGroup.Delete("/:id/shares/:user_id", sharingHandler.DeleteCalendarShare)
 
 	// Calendar BYO SMTP configuration
-	smtpHandler := smtp.NewHandler(db, cfg.Auth.JWTSecret)
+	smtpHandler := smtp.NewHandler(db, cfg.Auth.JWTSecret, cfg.Auth.PreviousJWTSecrets()...)
 	calShareGroup.Get("/:id/smtp", smtpHandler.GetSMTP)
 	calShareGroup.Put("/:id/smtp", smtpHandler.UpsertSMTP)
 	calShareGroup.Post("/:id/smtp/test", smtpHandler.TestSMTP)
@@ -420,6 +422,10 @@ func main() {
 			Issuers:        cfg.MCP.AuthorizationServers,
 			Resource:       baseURL + mcpserver.Path,
 			Scope:          "calendar",
+		}
+		for _, prev := range cfg.Auth.PreviousJWTSecrets() {
+			verifierCfg.PreviousAccessTokenKeys = append(verifierCfg.PreviousAccessTokenKeys,
+				mcpserver.AccessTokenKeyWithLabel(prev, cfg.MCP.AccessTokenKeyLabel))
 		}
 		// Personal MCP API keys (as_mcp_...) are checked by the driver: airsend-api (cached
 		// briefly) or CalDev's own table (every time, so a revoked key stops at once).

@@ -329,7 +329,8 @@ func (s *Service) GenerateToken(userID, tenantID int, email string) (string, err
 	return token.SignedString([]byte(s.config.JWTSecret))
 }
 
-// ValidateToken validates a JWT token using the shared secret.
+// ValidateToken validates a JWT token using the shared secret, or any AUTH_JWT_SECRET_PREVIOUS
+// secret (rotation; tried in order, first valid signature wins, claims checked the same way).
 // Accepts tokens from any service that uses the same secret+issuer.
 // Uses MapClaims internally to handle both numeric and string claim values.
 func (s *Service) ValidateToken(tokenString string) (*Claims, error) {
@@ -351,7 +352,16 @@ func (s *Service) ValidateToken(tokenString string) (*Claims, error) {
 		if _, ok := token.Method.(*jwt.SigningMethodHMAC); !ok {
 			return nil, fmt.Errorf("unexpected signing method: %v", token.Header["alg"])
 		}
-		return []byte(s.config.JWTSecret), nil
+		keys := jwt.VerificationKeySet{}
+		for _, secret := range s.config.JWTSecrets() {
+			if secret != "" {
+				keys.Keys = append(keys.Keys, []byte(secret))
+			}
+		}
+		if len(keys.Keys) == 0 {
+			return nil, fmt.Errorf("no JWT secret configured")
+		}
+		return keys, nil
 	}, parserOpts...)
 
 	if err != nil {

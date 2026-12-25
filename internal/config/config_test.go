@@ -273,3 +273,40 @@ func TestDefaultContact(t *testing.T) {
 		t.Fatalf("off = %+v", c.DefaultContact)
 	}
 }
+
+func TestValidateJWTSecretStrength(t *testing.T) {
+	t.Setenv("ALLOW_INSECURE_DEFAULTS", "")
+	for _, s := range []string{
+		"short-but-random-1234", "change_me_to_the_shared_airsend_jwt_secret", "default_jwt_secret",
+		"please-change-me-before-deploying-this-thing",
+	} {
+		fatal, _ := cfg(s).Validate()
+		if len(fatal) == 0 {
+			t.Errorf("secret %q should be fatal", s)
+			continue
+		}
+		joined := strings.Join(fatal, "; ")
+		if !strings.Contains(joined, "AUTH_JWT_SECRET") || strings.Contains(joined, s) {
+			t.Errorf("message must name the variable, not the value: %s", joined)
+		}
+	}
+	// Empty is fatal even with ALLOW_INSECURE_DEFAULTS: there is no fallback secret any more.
+	t.Setenv("ALLOW_INSECURE_DEFAULTS", "true")
+	if fatal, _ := cfg("").Validate(); len(fatal) == 0 {
+		t.Fatal("empty AUTH_JWT_SECRET must stay fatal")
+	}
+}
+
+func TestNoHardcodedJWTSecret(t *testing.T) {
+	t.Setenv("AUTH_JWT_SECRET", "")
+	t.Setenv("AUTH_JWT_SECRET_PREVIOUS", " old-one ,, old-two ")
+	c := Load()
+	if c.Auth.JWTSecret != "" {
+		t.Fatal("AUTH_JWT_SECRET must not have a built-in default")
+	}
+	c.Auth.JWTSecret = "unit-test-secret-not-a-real-one-0123456789"
+	c.Auth.JWTSecretPrevious = append(c.Auth.JWTSecretPrevious, c.Auth.JWTSecret, "old-one")
+	if got := strings.Join(c.Auth.JWTSecrets(), "|"); got != c.Auth.JWTSecret+"|old-one|old-two" {
+		t.Fatalf("JWTSecrets = %q", got)
+	}
+}

@@ -32,14 +32,29 @@ func DeriveKey(fallbackSecret string) []byte {
 // DecryptWithFallback decrypts with DeriveKey(fallbackSecret), i.e. the CALDEV_SMTP_ENCRYPTION_KEY
 // key when set. If that fails and the env key is set, it retries with the key derived from
 // fallbackSecret alone, so values encrypted before the env key was introduced keep working.
-func DecryptWithFallback(cipherB64, fallbackSecret string) (string, error) {
+// Then it tries the key derived from each previous secret (AUTH_JWT_SECRET_PREVIOUS), so values
+// encrypted before a JWT secret rotation still decrypt; they are re-encrypted with the current
+// key the next time they are saved.
+func DecryptWithFallback(cipherB64, fallbackSecret string, previous ...string) (string, error) {
 	plaintext, err := Decrypt(cipherB64, DeriveKey(fallbackSecret))
-	if err == nil || os.Getenv("CALDEV_SMTP_ENCRYPTION_KEY") == "" {
-		return plaintext, err
+	if err == nil {
+		return plaintext, nil
 	}
-	legacy := sha256.Sum256([]byte(fallbackSecret))
-	if p, legacyErr := Decrypt(cipherB64, legacy[:]); legacyErr == nil {
-		return p, nil
+	var legacy [][]byte
+	if os.Getenv("CALDEV_SMTP_ENCRYPTION_KEY") != "" {
+		k := sha256.Sum256([]byte(fallbackSecret))
+		legacy = append(legacy, k[:])
+	}
+	for _, p := range previous {
+		if p != "" {
+			k := sha256.Sum256([]byte(p))
+			legacy = append(legacy, k[:])
+		}
+	}
+	for _, k := range legacy {
+		if p, legacyErr := Decrypt(cipherB64, k); legacyErr == nil {
+			return p, nil
+		}
 	}
 	return "", err
 }

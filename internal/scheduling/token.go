@@ -38,14 +38,25 @@ func GenerateRSVPToken(tenantID int, eventUID, email, secret string, ttl time.Du
 	return body + "." + base64.RawURLEncoding.EncodeToString(computeHMAC(body, secret))
 }
 
-// ParseRSVPToken validates and extracts the payload from an RSVP token.
-func ParseRSVPToken(tokenStr, secret string) (*RSVPTokenPayload, error) {
+// ParseRSVPToken validates and extracts the payload from an RSVP token. secrets is the current
+// secret, then the previous ones (rotation): a link signed with any of them is accepted.
+func ParseRSVPToken(tokenStr string, secrets ...string) (*RSVPTokenPayload, error) {
 	body, sigStr, ok := strings.Cut(tokenStr, ".")
 	if !ok {
 		return nil, ErrInvalidRSVPToken
 	}
 	sig, err := base64.RawURLEncoding.DecodeString(sigStr)
-	if err != nil || !hmac.Equal(sig, computeHMAC(body, secret)) {
+	if err != nil {
+		return nil, ErrInvalidRSVPToken
+	}
+	signed := false
+	for _, secret := range secrets {
+		if secret != "" && hmac.Equal(sig, computeHMAC(body, secret)) {
+			signed = true
+			break
+		}
+	}
+	if !signed {
 		return nil, ErrInvalidRSVPToken
 	}
 

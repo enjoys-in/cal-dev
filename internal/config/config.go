@@ -200,13 +200,16 @@ type RedisConfig struct {
 
 // AuthConfig holds authentication settings.
 type AuthConfig struct {
-	JWTSecret        string
-	JWTIssuer        string // shared issuer with mail/other services
-	RequireExp       bool   // reject tokens without an exp claim (AUTH_REQUIRE_EXP, default true)
-	TokenExpiry      time.Duration
-	OAuth2Enabled    bool
-	BasicAuthEnabled bool
-	AdminAPIKey      string // API key for admin endpoints (user provisioning, etc.)
+	JWTSecret string // AUTH_JWT_SECRET: signs and verifies (no default: required)
+	// AUTH_JWT_SECRET_PREVIOUS: comma-separated older secrets, accepted for verification only
+	// (rotation): logins, MCP access tokens, RSVP links and stored SMTP passwords.
+	JWTSecretPrevious []string
+	JWTIssuer         string // shared issuer with mail/other services
+	RequireExp        bool   // reject tokens without an exp claim (AUTH_REQUIRE_EXP, default true)
+	TokenExpiry       time.Duration
+	OAuth2Enabled     bool
+	BasicAuthEnabled  bool
+	AdminAPIKey       string // API key for admin endpoints (user provisioning, etc.)
 }
 
 // WorkerConfig holds background job worker settings.
@@ -304,13 +307,14 @@ func Load() *Config {
 			URL: envStr("REDIS_URL", "redis://localhost:6379/0"),
 		},
 		Auth: AuthConfig{
-			JWTSecret:        envStr("AUTH_JWT_SECRET", "change-me-in-production"),
-			JWTIssuer:        envStr("AUTH_JWT_ISSUER", ""),
-			RequireExp:       envBool("AUTH_REQUIRE_EXP", true),
-			TokenExpiry:      envDuration("AUTH_TOKEN_EXPIRY", 24*time.Hour),
-			OAuth2Enabled:    envBool("AUTH_OAUTH2_ENABLED", false),
-			BasicAuthEnabled: envBool("AUTH_BASIC_ENABLED", true),
-			AdminAPIKey:      envStr("ADMIN_API_KEY", ""),
+			JWTSecret:         envStr("AUTH_JWT_SECRET", ""),
+			JWTSecretPrevious: splitList(envStr("AUTH_JWT_SECRET_PREVIOUS", "")),
+			JWTIssuer:         envStr("AUTH_JWT_ISSUER", ""),
+			RequireExp:        envBool("AUTH_REQUIRE_EXP", true),
+			TokenExpiry:       envDuration("AUTH_TOKEN_EXPIRY", 24*time.Hour),
+			OAuth2Enabled:     envBool("AUTH_OAUTH2_ENABLED", false),
+			BasicAuthEnabled:  envBool("AUTH_BASIC_ENABLED", true),
+			AdminAPIKey:       envStr("ADMIN_API_KEY", ""),
 		},
 		App: AppConfig{
 			APIKey:    envStr("APP_API_KEY", ""),
@@ -396,6 +400,50 @@ var weakSecrets = map[string]bool{
 	"changeme":                true,
 	"secret":                  true,
 	"test":                    true,
+	"default_jwt_secret":      true,
+	"jwt_secret":              true,
+	"your_jwt_secret":         true,
+	"your-shared-secret":      true,
+	"change_me_to_the_shared_airsend_jwt_secret": true,
+}
+
+// MinJWTSecretBytes is the shortest AUTH_JWT_SECRET accepted (HS256 key size).
+const MinJWTSecretBytes = 32
+
+// weakJWTSecret says why a secret must not sign tokens ("" = fine). Never includes the value.
+func weakJWTSecret(secret string) string {
+	l := strings.ToLower(strings.TrimSpace(secret))
+	if weakSecrets[l] {
+		return "a well-known placeholder"
+	}
+	for _, p := range []string{"change-me", "change_me", "changeme", "replace-me", "replace_me"} {
+		if strings.Contains(l, p) {
+			return "a well-known placeholder"
+		}
+	}
+	if len(secret) < MinJWTSecretBytes {
+		return "shorter than 32 bytes"
+	}
+	return ""
+}
+
+// PreviousJWTSecrets returns AUTH_JWT_SECRET_PREVIOUS trimmed, without empties, repeats or the
+// primary itself.
+func (a *AuthConfig) PreviousJWTSecrets() []string {
+	seen := map[string]bool{a.JWTSecret: true}
+	var out []string
+	for _, s := range a.JWTSecretPrevious {
+		if s = strings.TrimSpace(s); s != "" && !seen[s] {
+			seen[s] = true
+			out = append(out, s)
+		}
+	}
+	return out
+}
+
+// JWTSecrets is the verification order: AUTH_JWT_SECRET, then each previous secret.
+func (a *AuthConfig) JWTSecrets() []string {
+	return append([]string{a.JWTSecret}, a.PreviousJWTSecrets()...)
 }
 
 // defaultAdminKey is the value shipped in docker-compose.yml.
@@ -414,10 +462,20 @@ func (c *Config) Validate() (fatal, warnings []string) {
 		}
 	}
 
-	if weakSecrets[strings.ToLower(strings.TrimSpace(c.Auth.JWTSecret))] {
-		add("AUTH_JWT_SECRET is empty or a well-known placeholder: anyone could forge login tokens")
-	} else if len(c.Auth.JWTSecret) < 16 {
-		warnings = append(warnings, "AUTH_JWT_SECRET is shorter than 16 characters")
+	if strings.TrimSpace(c.Auth.JWTSecret) == "" {
+		// No fallback secret any more, so there is nothing to sign with: not bypassable.
+		fatal = append(fatal, "AUTH_JWT_SECRET is not set (use a long random value, e.g. openssl rand -hex 32)")
+	} else if why := weakJWTSecret(c.Auth.JWTSecret); why != "" {
+		add("AUTH_JWT_SECRET is " + why + ": anyone could forge login tokens")
+	}
+	weakPrev := 0
+	for _, s := range c.Auth.PreviousJWTSecrets() {
+		if weakJWTSecret(s) != "" {
+			weakPrev++
+		}
+	}
+	if weakPrev > 0 {
+		warnings = append(warnings, fmt.Sprintf("%d AUTH_JWT_SECRET_PREVIOUS entr(y/ies) are short or placeholders: remove them once what they signed has expired", weakPrev))
 	}
 	if c.Auth.JWTIssuer == "" {
 		warnings = append(warnings, "AUTH_JWT_ISSUER is not set: tokens from any issuer with the same secret are accepted")
@@ -480,6 +538,17 @@ func BrandText(s, fallback string) string {
 		return fallback
 	}
 	return s
+}
+
+// splitList splits a comma-separated value into trimmed, non-empty entries.
+func splitList(v string) []string {
+	var out []string
+	for _, p := range strings.Split(v, ",") {
+		if p = strings.TrimSpace(p); p != "" {
+			out = append(out, p)
+		}
+	}
+	return out
 }
 
 // envList reads a comma-separated list, dropping blank entries and trailing slashes.

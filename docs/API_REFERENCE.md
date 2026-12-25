@@ -15,7 +15,7 @@ This document provides complete endpoint specifications, authentication rules, J
 
 `/api/*` and `/jmap/*` accept only the JWT. A token in the URL (`?access_token=`) is accepted only on `/jmap/eventsource`. Onboarding and the admin routes have their own rules (§9).
 
-JWT tokens are validated using a shared `AUTH_JWT_SECRET` + `AUTH_JWT_ISSUER` (same as your mail/auth system). The token's `email` identifies the user in `mail_accounts`; if a token has an email that isn't there it is refused, and the numeric `user_id`/`sub` is used only for tokens without an email. The `mid` and `tenant_id` claims are not used.
+JWT tokens are validated using a shared `AUTH_JWT_SECRET` + `AUTH_JWT_ISSUER` (same as your mail/auth system); during a secret rotation, tokens signed with an `AUTH_JWT_SECRET_PREVIOUS` entry are accepted too. The token's `email` identifies the user in `mail_accounts`; if a token has an email that isn't there it is refused, and the numeric `user_id`/`sub` is used only for tokens without an email. The `mid` and `tenant_id` claims are not used.
 
 Basic Auth requires an **app password** (not the login password). App passwords are managed via the `/api/app-passwords/` endpoints. 10 failed logins for one email within 15 minutes lock Basic Auth for that email for 15 minutes (`429` with `Retry-After`).
 

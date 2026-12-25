@@ -79,3 +79,21 @@ func TestDecryptWithFallbackLegacyKey(t *testing.T) {
 		t.Fatalf("env-key ciphertext should not depend on the JWT secret: %v", err)
 	}
 }
+
+func TestDecryptWithFallbackPreviousSecret(t *testing.T) {
+	t.Setenv("CALDEV_SMTP_ENCRYPTION_KEY", "")
+	enc, err := Encrypt("smtp-password", DeriveKey("old-jwt-secret"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if p, err := DecryptWithFallback(enc, "new-jwt-secret", "old-jwt-secret"); err != nil || p != "smtp-password" {
+		t.Fatalf("value encrypted before the rotation: %q %v", p, err)
+	}
+	if _, err := DecryptWithFallback(enc, "new-jwt-secret"); err == nil {
+		t.Fatal("decrypted without the previous secret")
+	}
+	t.Setenv("CALDEV_SMTP_ENCRYPTION_KEY", "dedicated-key")
+	if p, err := DecryptWithFallback(enc, "new-jwt-secret", "old-jwt-secret"); err != nil || p != "smtp-password" {
+		t.Fatalf("previous secret with the env key set: %q %v", p, err)
+	}
+}

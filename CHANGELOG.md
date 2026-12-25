@@ -3,6 +3,19 @@
 All notable changes to CalDev. The version lives in one place, `internal/version/version.go`:
 bump it and add an entry here in the same commit.
 
+## 1.5.0 — 2026-12-25
+
+### Added
+- **JWT secret rotation**: `AUTH_JWT_SECRET_PREVIOUS` lists old secrets (comma-separated) that
+  are still accepted for verification: login JWTs, OAuth access tokens (one derived key per
+  secret), RSVP links and saved SMTP passwords encrypted with the JWT-derived key. Everything
+  new is signed with `AUTH_JWT_SECRET`. Startup logs how many previous secrets are accepted.
+
+### Changed
+- `AUTH_JWT_SECRET` has no built-in default any more and must be at least 32 bytes; a short or
+  placeholder value refuses to start (bypass only with `ALLOW_INSECURE_DEFAULTS=true`), an empty
+  one always does.
+
 ## 1.4.0 — 2026-12-24
 
 ### Added

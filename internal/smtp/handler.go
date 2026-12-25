@@ -13,15 +13,18 @@ import (
 
 // Handler handles HTTP requests for Calendar BYO SMTP configuration.
 type Handler struct {
-	store     *store.Store
-	jwtSecret string
+	store       *store.Store
+	jwtSecret   string
+	jwtPrevious []string // AUTH_JWT_SECRET_PREVIOUS: decrypt only
 }
 
-// NewHandler creates a new SMTP handler.
-func NewHandler(s *store.Store, jwtSecret string) *Handler {
+// NewHandler creates a new SMTP handler. Passwords are encrypted with a key derived from
+// jwtSecret; previous secrets are only tried when decrypting (rotation).
+func NewHandler(s *store.Store, jwtSecret string, previous ...string) *Handler {
 	return &Handler{
-		store:     s,
-		jwtSecret: jwtSecret,
+		store:       s,
+		jwtSecret:   jwtSecret,
+		jwtPrevious: previous,
 	}
 }
 
@@ -232,7 +235,7 @@ func (h *Handler) TestSMTP(c *fiber.Ctx) error {
 			if existing == nil || !strings.EqualFold(existing.Host, req.Host) || existing.Port != port || existing.Username != req.Username {
 				return response.Error(c, 400, "password is required to test settings that differ from the saved configuration")
 			}
-			decrypted, decErr := crypto.DecryptWithFallback(existing.PasswordEncrypted, h.jwtSecret)
+			decrypted, decErr := crypto.DecryptWithFallback(existing.PasswordEncrypted, h.jwtSecret, h.jwtPrevious...)
 			if decErr != nil {
 				log.Printf("smtp: decrypt saved password for calendar %s: %v", calendarID, decErr)
 				return response.Error(c, 500, "failed to decrypt saved password")
@@ -249,7 +252,7 @@ func (h *Handler) TestSMTP(c *fiber.Ctx) error {
 			}
 			return response.Error(c, 404, "no saved SMTP configuration found to test")
 		}
-		decrypted, decErr := crypto.DecryptWithFallback(saved.PasswordEncrypted, h.jwtSecret)
+		decrypted, decErr := crypto.DecryptWithFallback(saved.PasswordEncrypted, h.jwtSecret, h.jwtPrevious...)
 		if decErr != nil {
 			log.Printf("smtp: decrypt saved password for calendar %s: %v", calendarID, decErr)
 			return response.Error(c, 500, "failed to decrypt saved password")

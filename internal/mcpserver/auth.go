@@ -52,9 +52,12 @@ type VerifierConfig struct {
 	// must be one of Issuers (MCP_AUTHORIZATION_SERVERS), aud must be Resource (this endpoint's
 	// URL) and scope must contain Scope. A nil key refuses access tokens.
 	AccessTokenKey []byte
-	Issuers        []string
-	Resource       string
-	Scope          string
+	// PreviousAccessTokenKeys are derived the same way from each AUTH_JWT_SECRET_PREVIOUS entry
+	// (rotation): tokens signed with them still verify. New tokens use AccessTokenKey only.
+	PreviousAccessTokenKeys [][]byte
+	Issuers                 []string
+	Resource                string
+	Scope                   string
 
 	// CheckKey verifies personal API keys (as_mcp_...); nil refuses them.
 	CheckKey KeyChecker
@@ -193,7 +196,13 @@ func (cfg VerifierConfig) parseAccessToken(token string) (accessClaims, error) {
 		return accessClaims{}, errors.New("no access-token key (AUTH_JWT_SECRET is empty)")
 	}
 	mc := jwt.MapClaims{}
-	_, err := jwt.ParseWithClaims(token, mc, func(*jwt.Token) (any, error) { return cfg.AccessTokenKey, nil },
+	keys := jwt.VerificationKeySet{Keys: []jwt.VerificationKey{cfg.AccessTokenKey}}
+	for _, k := range cfg.PreviousAccessTokenKeys {
+		if len(k) > 0 {
+			keys.Keys = append(keys.Keys, k)
+		}
+	}
+	_, err := jwt.ParseWithClaims(token, mc, func(*jwt.Token) (any, error) { return keys, nil },
 		jwt.WithValidMethods([]string{"HS256"}),
 		jwt.WithAudience(cfg.Resource),
 		jwt.WithExpirationRequired(),

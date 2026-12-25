@@ -31,6 +31,7 @@ type Service struct {
 	serverSMTP    *smtp.Config     // server-wide SMTP server (nil = off)
 	relayLabel    string           // what users see for the relay option
 	jwtSecret     string
+	jwtPrevious   []string // AUTH_JWT_SECRET_PREVIOUS: verification / decryption only
 	publicBaseURL string
 }
 
@@ -43,6 +44,17 @@ func NewService(s *store.Store, q *jobs.Queue) *Service {
 func (svc *Service) SetSecrets(jwtSecret, publicBaseURL string) {
 	svc.jwtSecret = jwtSecret
 	svc.publicBaseURL = strings.TrimRight(publicBaseURL, "/")
+}
+
+// SetPreviousSecrets lists older JWT secrets (AUTH_JWT_SECRET_PREVIOUS): RSVP links and SMTP
+// passwords from before a rotation keep working. New ones always use the current secret.
+func (svc *Service) SetPreviousSecrets(previous []string) {
+	svc.jwtPrevious = previous
+}
+
+// rsvpSecrets is the order RSVP links are checked in: current secret, then previous ones.
+func (svc *Service) rsvpSecrets() []string {
+	return append([]string{svc.jwtSecret}, svc.jwtPrevious...)
 }
 
 // ProcessEvent handles scheduling logic when an event is created/updated.
@@ -367,7 +379,7 @@ var warnLocalhostOnce sync.Once
 
 // sendViaBYOSMTP sends an invitation email directly via the calendar's custom SMTP server.
 func (svc *Service) sendViaBYOSMTP(ctx context.Context, msg *models.SchedulingMessage, event *models.Event, smtpCfg *models.CalendarSMTP) error {
-	decryptedPassword, err := crypto.DecryptWithFallback(smtpCfg.PasswordEncrypted, svc.jwtSecret)
+	decryptedPassword, err := crypto.DecryptWithFallback(smtpCfg.PasswordEncrypted, svc.jwtSecret, svc.jwtPrevious...)
 	if err != nil {
 		return fmt.Errorf("decrypt smtp password: %w", err)
 	}

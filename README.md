@@ -213,7 +213,7 @@ curl -s "${H[@]}" -d '{"name": "Alice"}' http://localhost:8443/api/users/onboard
 curl -s "${H[@]}" -d '{"label": "Laptop"}' http://localhost:8443/api/app-passwords/
 ```
 
-Outside Docker: `go run ./cmd/token -email alice@example.com`, with `AUTH_JWT_SECRET` and
+Outside Docker: `go run ./cmd/token -email alice@example.com` (signs with `AUTH_JWT_SECRET`, never a previous secret), with `AUTH_JWT_SECRET` and
 `AUTH_JWT_ISSUER` in the environment. Anyone holding the secret can sign in as any account.
 
 ### 4. Manual Setup
@@ -259,7 +259,7 @@ All configuration via environment variables. See `.env.example` for the full lis
 | `DB_HOST` | `localhost` | PostgreSQL host |
 | `DB_SCHEMA` | `caldev` | CalDev's own schema, first on `search_path` (then `public`). On start, CalDev objects an older version left in `public` are moved into it (`ALTER … SET SCHEMA`: data kept, nothing dropped) |
 | `CALDEV_PUBLIC_URL` | `https://calender.airsend.in` | Public base URL used for RSVP links in emails, feeds and the JMAP session URLs. **Set it for any other deployment.** A localhost URL makes the server a dev server, which allows CORS from any localhost port |
-| `CALDEV_SMTP_ENCRYPTION_KEY` | — | Key for encrypting BYO SMTP passwords. When unset, a key derived from `AUTH_JWT_SECRET` is used (rotating that secret then makes saved SMTP passwords unreadable). Passwords saved before the key was set still decrypt |
+| `CALDEV_SMTP_ENCRYPTION_KEY` | — | Key for encrypting BYO SMTP passwords. When unset, a key derived from `AUTH_JWT_SECRET` is used (after a rotation, saved passwords still decrypt while the old secret is in `AUTH_JWT_SECRET_PREVIOUS`, and are re-encrypted when next saved). Passwords saved before the key was set still decrypt |
 | `SMTP_HOST` | — | Server-wide SMTP server: the last step of a calendar's `auto` mail delivery, or the only one for `system`. Off while empty. Emails go out From `"<sender> via SMTP_FROM_NAME" <SMTP_FROM_EMAIL>` with Reply-To the sender |
 | `SMTP_PORT` / `SMTP_ENCRYPTION` | `587` / by port | Encryption: empty (465 ssl, 587 starttls), `none`, `ssl` or `starttls` |
 | `SMTP_USERNAME` / `SMTP_PASSWORD` | — | Sign-in for the server-wide SMTP server (none when empty) |
@@ -270,7 +270,8 @@ All configuration via environment variables. See `.env.example` for the full lis
 | `TRUSTED_PROXIES` | loopback + private ranges | IPs/CIDRs of reverse proxies whose client-IP header is trusted (rate limiting, logs) |
 | `PROXY_HEADER` | `X-Forwarded-For` | Header the reverse proxy puts the client IP in |
 | `REDIS_URL` | `redis://localhost:6379/0` | Valkey/Redis server (`redis://:password@host:6379/0`) |
-| `AUTH_JWT_SECRET` | — | **Required.** Same secret as your mail/auth services. The server refuses to start if it is empty or a known placeholder (`change-me-in-production`, `test`, …) unless `ALLOW_INSECURE_DEFAULTS=true` |
+| `AUTH_JWT_SECRET` | — | **Required**, no default. Same secret as your mail/auth services (airsend-api `JWT_SECRET_TOKEN`). The server refuses to start if it is empty, shorter than 32 bytes or a known placeholder (`change-me-in-production`, `test`, …); short/placeholder values only pass with `ALLOW_INSECURE_DEFAULTS=true` (local development) |
+| `AUTH_JWT_SECRET_PREVIOUS` | — | Rotation: comma-separated old secrets, accepted for **verification only** — login JWTs, OAuth access tokens (one derived key per secret), RSVP links, and decrypting saved SMTP passwords. Everything new is signed with `AUTH_JWT_SECRET`. Startup logs how many are accepted. Remove an entry once what it signed has expired |
 | `AUTH_JWT_ISSUER` | — | JWT issuer to enforce (shared with other services). Strongly recommended |
 | `AUTH_REQUIRE_EXP` | `true` | Reject tokens without an `exp` claim. Set `false` only if your auth system issues non-expiring tokens |
 | `ALLOW_INSECURE_DEFAULTS` | `false` | Local development only: turn the startup security errors into warnings |

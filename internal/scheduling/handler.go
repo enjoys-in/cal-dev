@@ -214,7 +214,7 @@ func (h *Handler) PublicWebRSVP(c *fiber.Ctx) error {
 		return c.Status(400).SendString("Invalid RSVP link: missing token")
 	}
 
-	payload, err := ParseRSVPToken(token, h.svc.jwtSecret)
+	payload, err := ParseRSVPToken(token, h.svc.rsvpSecrets()...)
 	if err != nil {
 		return c.Status(400).SendString("This invitation response link is invalid or has expired.")
 	}
@@ -298,7 +298,7 @@ p { color: #64748b; font-size: 14px; margin: 8px 0; }
 //
 //	GET /api/public/ics?token=...
 func (h *Handler) PublicEventICS(c *fiber.Ctx) error {
-	payload, err := ParseRSVPToken(c.Query("token"), h.svc.jwtSecret)
+	payload, err := ParseRSVPToken(c.Query("token"), h.svc.rsvpSecrets()...)
 	if err != nil {
 		return c.Status(400).SendString("This calendar link is invalid or has expired.")
 	}

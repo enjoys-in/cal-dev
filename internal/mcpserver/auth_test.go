@@ -190,3 +190,27 @@ func TestVerifierNoKeyCache(t *testing.T) {
 		t.Fatalf("checked %d times, want 2 (no cache)", calls)
 	}
 }
+
+func TestAccessTokenKeyRotation(t *testing.T) {
+	const previous = "previous-login-secret-0123456789abcdef"
+	cfg := testVerifierConfig(nil)
+	cfg.PreviousAccessTokenKeys = [][]byte{nil, AccessTokenKey(previous)}
+	for name, key := range map[string][]byte{"primary": AccessTokenKey(testLoginSecret), "previous": AccessTokenKey(previous)} {
+		if _, err := verify(cfg, accessToken(t, nil, key)); err != nil {
+			t.Fatalf("%s-derived access token rejected: %v", name, err)
+		}
+	}
+	for name, tok := range map[string]string{
+		"unknown secret":      accessToken(t, nil, AccessTokenKey("unknown-login-secret-0123456789abcdef")),
+		"raw previous secret": accessToken(t, nil, []byte(previous)),
+		"expired, previous":   accessToken(t, func(c jwt.MapClaims) { c["exp"] = time.Now().Add(-time.Hour).Unix() }, AccessTokenKey(previous)),
+		"other aud, previous": accessToken(t, func(c jwt.MapClaims) { c["aud"] = "https://tasks.example/mcp" }, AccessTokenKey(previous)),
+	} {
+		if _, err := verify(cfg, tok); !errors.Is(err, mcpauth.ErrInvalidToken) {
+			t.Errorf("%s: want ErrInvalidToken, got %v", name, err)
+		}
+	}
+	if _, err := verify(testVerifierConfig(nil), accessToken(t, nil, AccessTokenKey(previous))); err == nil {
+		t.Fatal("previous-derived token accepted without PreviousAccessTokenKeys")
+	}
+}
